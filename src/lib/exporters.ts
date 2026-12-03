@@ -23,8 +23,8 @@ import {
 import { saveAs } from 'file-saver';
 import mammoth from 'mammoth';
 import {
-  MARGIN_PRESETS,
   PAPER_DIMENSIONS,
+  resolvePageMargins,
   type LokalDocument,
 } from '../types/document';
 
@@ -66,16 +66,6 @@ function mapHighlightColor(
   | 'magenta'
   | 'blue'
   | 'red'
-  | 'darkBlue'
-  | 'darkCyan'
-  | 'darkGreen'
-  | 'darkMagenta'
-  | 'darkRed'
-  | 'darkYellow'
-  | 'darkGray'
-  | 'lightGray'
-  | 'black'
-  | 'white'
   | undefined {
   if (!color) return undefined;
   const c = color.toLowerCase();
@@ -129,9 +119,15 @@ interface InlineStyleState {
   linkHref?: string;
 }
 
+interface NoteCollectState {
+  footnotes: { index: number; text: string }[];
+  endnotes: { index: number; text: string }[];
+}
+
 function collectInlineRuns(
   node: Node,
   inherited: InlineStyleState = {},
+  notesState?: NoteCollectState,
 ): (TextRun | ExternalHyperlink)[] {
   const runs: (TextRun | ExternalHyperlink)[] = [];
 
@@ -175,6 +171,28 @@ function collectInlineRuns(
     return runs;
   }
 
+  if (el.getAttribute('data-type') === 'footnote-ref') {
+    const noteText = el.getAttribute('data-note') || '';
+    const idx = (notesState?.footnotes.length ?? 0) + 1;
+    notesState?.footnotes.push({ index: idx, text: noteText });
+    runs.push(new TextRun({ text: `[${idx}]`, superScript: true, color: '1D4ED8' }));
+    return runs;
+  }
+
+  if (el.getAttribute('data-type') === 'endnote-ref') {
+    const noteText = el.getAttribute('data-note') || '';
+    const idx = (notesState?.endnotes.length ?? 0) + 1;
+    notesState?.endnotes.push({ index: idx, text: noteText });
+    runs.push(new TextRun({ text: `(e${idx})`, superScript: true, color: '7C3AED' }));
+    return runs;
+  }
+
+  if (el.getAttribute('data-type') === 'math-inline') {
+    const latex = el.getAttribute('data-latex') || '';
+    runs.push(new TextRun({ text: latex, font: 'Cambria Math', italics: true }));
+    return runs;
+  }
+
   const next: InlineStyleState = { ...inherited };
 
   if (tag === 'strong' || tag === 'b') next.bold = true;
@@ -212,7 +230,7 @@ function collectInlineRuns(
   }
 
   el.childNodes.forEach((child) => {
-    runs.push(...collectInlineRuns(child, next));
+    runs.push(...collectInlineRuns(child, next, notesState));
   });
 
   return runs;
@@ -220,6 +238,7 @@ function collectInlineRuns(
 
 async function dataUrlToPngBytes(
   src: string,
+  targetWidth?: number | null,
 ): Promise<{ bytes: Uint8Array; type: 'png' | 'jpg' | 'gif' | 'bmp'; width: number; height: number } | null> {
   try {
     const match = src.match(/^data:image\/([a-zA-Z0-9+.-]+);base64,(.+)$/);
@@ -233,10 +252,10 @@ async function dataUrlToPngBytes(
       img.onerror = () => reject(new Error('Image load failed'));
     });
 
-    const maxWidth = 540;
+    const maxWidth = targetWidth || 540;
     const natW = img.naturalWidth || 400;
     const natH = img.naturalHeight || 300;
-    const scale = natW > maxWidth ? maxWidth / natW : 1;
+    const scale = targetWidth ? targetWidth / natW : natW > maxWidth ? maxWidth / natW : 1;
     const width = Math.round(natW * scale);
     const height = Math.round(natH * scale);
 
@@ -248,7 +267,6 @@ async function dataUrlToPngBytes(
       return { bytes, type: docxType, width, height };
     }
 
-    // Fallback: rasterize webp/svg to PNG via canvas
     const canvas = document.createElement('canvas');
     canvas.width = natW;
     canvas.height = natH;
@@ -268,6 +286,7 @@ async function dataUrlToPngBytes(
 
 async function convertElementsToDocxChildren(
   container: HTMLElement,
+  notesState: NoteCollectState,
 ): Promise<(Paragraph | Table)[]> {
   const blocks: (Paragraph | Table)[] = [];
 
@@ -283,9 +302,75 @@ async function convertElementsToDocxChildren(
     if (node.nodeType !== Node.ELEMENT_NODE) continue;
     const el = node as HTMLElement;
     const tag = el.tagName.toLowerCase();
+    const dataType = el.getAttribute('data-type');
 
-    if (el.getAttribute('data-type') === 'page-break') {
+    if (dataType === 'page-break') {
       blocks.push(new Paragraph({ children: [new DocxPageBreak()] }));
+      continue;
+    }
+
+    if (dataType === 'toc-block') {
+      blocks.push(
+        new Paragraph({
+          heading: HeadingLevel.HEADING_2,
+          children: [new TextRun('Daftar Isi')],
+        }),
+      );
+      try {
+        const items = JSON.parse(el.getAttribute('data-items') || '[]') as {
+          level: number;
+          text: string;
+          page: number;
+        }[];
+        items.forEach((item) => {
+          blocks.push(
+            new Paragraph({
+              indent: { left: (item.level - 1) * 320 },
+              children: [new TextRun(`${item.text} .......... ${item.page}`)],
+            }),
+          );
+        });
+      } catch {
+        // ignore
+      }
+      continue;
+    }
+
+    if (dataType === 'math-block') {
+      const latex = el.getAttribute('data-latex') || '';
+      blocks.push(
+        new Paragraph({
+          alignment: AlignmentType.CENTER,
+          children: [new TextRun({ text: latex, font: 'Cambria Math', italics: true })],
+        }),
+      );
+      continue;
+    }
+
+    if (dataType === 'shape-box') {
+      const text = el.getAttribute('data-text') || `[Bentuk: ${el.getAttribute('data-shape') || 'persegi'}]`;
+      blocks.push(
+        new Paragraph({
+          border: {
+            top: { color: '1D4ED8', space: 4, style: BorderStyle.SINGLE, size: 6 },
+            bottom: { color: '1D4ED8', space: 4, style: BorderStyle.SINGLE, size: 6 },
+            left: { color: '1D4ED8', space: 4, style: BorderStyle.SINGLE, size: 6 },
+            right: { color: '1D4ED8', space: 4, style: BorderStyle.SINGLE, size: 6 },
+          },
+          children: [new TextRun(text)],
+        }),
+      );
+      continue;
+    }
+
+    if (dataType === 'chart-block') {
+      const chartTitle = el.getAttribute('data-title') || 'Grafik';
+      blocks.push(
+        new Paragraph({
+          alignment: AlignmentType.CENTER,
+          children: [new TextRun({ text: `[Grafik: ${chartTitle}]`, bold: true })],
+        }),
+      );
       continue;
     }
 
@@ -303,8 +388,10 @@ async function convertElementsToDocxChildren(
 
     if (tag === 'img') {
       const src = el.getAttribute('src');
+      const customWidth = parseInt(el.getAttribute('data-width') || '0', 10) || null;
+      const caption = el.getAttribute('data-caption');
       if (src) {
-        const imgData = await dataUrlToPngBytes(src);
+        const imgData = await dataUrlToPngBytes(src, customWidth);
         if (imgData) {
           blocks.push(
             new Paragraph({
@@ -318,6 +405,14 @@ async function convertElementsToDocxChildren(
               ],
             }),
           );
+          if (caption) {
+            blocks.push(
+              new Paragraph({
+                alignment: AlignmentType.CENTER,
+                children: [new TextRun({ text: caption, italics: true, size: 19, color: '64748B' })],
+              }),
+            );
+          }
         }
       }
       continue;
@@ -335,18 +430,19 @@ async function convertElementsToDocxChildren(
           heading: headingMap[tag],
           alignment: mapAlignment(el.style.textAlign),
           indent: indentLevel > 0 ? { left: indentLevel * 360 } : undefined,
-          children: collectInlineRuns(el),
+          children: collectInlineRuns(el, {}, notesState),
         }),
       );
       continue;
     }
 
-    if (tag === 'p' || tag === 'blockquote') {
+    if (tag === 'p' || tag === 'blockquote' || tag === 'pre') {
       const imgChild = el.querySelector('img');
       if (imgChild && el.textContent?.trim() === '') {
         const src = imgChild.getAttribute('src');
+        const customWidth = parseInt(imgChild.getAttribute('data-width') || '0', 10) || null;
         if (src) {
-          const imgData = await dataUrlToPngBytes(src);
+          const imgData = await dataUrlToPngBytes(src, customWidth);
           if (imgData) {
             blocks.push(
               new Paragraph({
@@ -376,10 +472,19 @@ async function convertElementsToDocxChildren(
               : indentLevel > 0
                 ? { left: indentLevel * 360 }
                 : undefined,
-          spacing: lineHeightVal && !Number.isNaN(lineHeightVal)
-            ? { line: Math.round(lineHeightVal * 240), after: 120 }
-            : { after: 120 },
-          children: collectInlineRuns(el, tag === 'blockquote' ? { italics: true, color: '475569' } : {}),
+          spacing:
+            lineHeightVal && !Number.isNaN(lineHeightVal)
+              ? { line: Math.round(lineHeightVal * 240), after: 120 }
+              : { after: 120 },
+          children: collectInlineRuns(
+            el,
+            tag === 'blockquote'
+              ? { italics: true, color: '475569' }
+              : tag === 'pre'
+                ? { font: 'Courier New', size: 20 }
+                : {},
+            notesState,
+          ),
         }),
       );
       continue;
@@ -397,7 +502,7 @@ async function convertElementsToDocxChildren(
           : tag === 'ol'
             ? `${index + 1}. `
             : '• ';
-        const runs = collectInlineRuns(li);
+        const runs = collectInlineRuns(li, {}, notesState);
         blocks.push(
           new Paragraph({
             indent: { left: 420 },
@@ -417,13 +522,19 @@ async function convertElementsToDocxChildren(
             (c) => c.tagName.toLowerCase() === 'td' || c.tagName.toLowerCase() === 'th',
           ) as HTMLElement[];
           return new TableRow({
+            tableHeader: cells.some((c) => c.tagName.toLowerCase() === 'th'),
             children: cells.map((cell) => {
               const isHeader = cell.tagName.toLowerCase() === 'th';
+              const bgHex = parseColorToHex(cell.style.backgroundColor);
+              const colspan = parseInt(cell.getAttribute('colspan') || '1', 10) || 1;
+              const rowspan = parseInt(cell.getAttribute('rowspan') || '1', 10) || 1;
               return new TableCell({
-                shading: isHeader ? { fill: 'F1F5F9' } : undefined,
+                columnSpan: colspan > 1 ? colspan : undefined,
+                rowSpan: rowspan > 1 ? rowspan : undefined,
+                shading: bgHex ? { fill: bgHex } : isHeader ? { fill: 'F1F5F9' } : undefined,
                 children: [
                   new Paragraph({
-                    children: collectInlineRuns(cell, isHeader ? { bold: true } : {}),
+                    children: collectInlineRuns(cell, isHeader ? { bold: true } : {}, notesState),
                   }),
                 ],
               });
@@ -441,87 +552,138 @@ async function convertElementsToDocxChildren(
       continue;
     }
 
-    // Generic container fallback (e.g., div)
-    const nested = await convertElementsToDocxChildren(el);
+    const nested = await convertElementsToDocxChildren(el, notesState);
     blocks.push(...nested);
   }
 
   return blocks;
 }
 
+function buildTokenRuns(template: string): TextRun[] {
+  const parts = template.split(/(\{PAGE\}|\{TOTAL\})/gi);
+  return parts
+    .filter(Boolean)
+    .map((part) => {
+      if (part.toUpperCase() === '{PAGE}') {
+        return new TextRun({ children: [PageNumber.CURRENT], size: 18, color: '64748B' });
+      }
+      if (part.toUpperCase() === '{TOTAL}') {
+        return new TextRun({ children: [PageNumber.TOTAL_PAGES], size: 18, color: '64748B' });
+      }
+      return new TextRun({ text: part, size: 18, color: '64748B' });
+    });
+}
+
 export async function exportToDocx(doc: LokalDocument): Promise<void> {
   const parser = new DOMParser();
   const parsed = parser.parseFromString(doc.content || '<p></p>', 'text/html');
-  const children = await convertElementsToDocxChildren(parsed.body);
+  const notesState: NoteCollectState = { footnotes: [], endnotes: [] };
+  const children = await convertElementsToDocxChildren(parsed.body, notesState);
+
+  if (notesState.footnotes.length > 0) {
+    children.push(
+      new Paragraph({
+        heading: HeadingLevel.HEADING_3,
+        spacing: { before: 240 },
+        children: [new TextRun('Catatan Kaki')],
+      }),
+    );
+    notesState.footnotes.forEach((fn) => {
+      children.push(
+        new Paragraph({
+          children: [new TextRun({ text: `[${fn.index}] ${fn.text}`, size: 19, color: '475569' })],
+        }),
+      );
+    });
+  }
+
+  if (notesState.endnotes.length > 0) {
+    children.push(
+      new Paragraph({
+        heading: HeadingLevel.HEADING_3,
+        spacing: { before: 240 },
+        children: [new TextRun('Catatan Akhir')],
+      }),
+    );
+    notesState.endnotes.forEach((en) => {
+      children.push(
+        new Paragraph({
+          children: [new TextRun({ text: `(e${en.index}) ${en.text}`, size: 19, color: '475569' })],
+        }),
+      );
+    });
+  }
 
   if (children.length === 0) {
     children.push(new Paragraph({ children: [] }));
   }
 
   const dims = PAPER_DIMENSIONS[doc.pageSetup.size];
-  const margins = MARGIN_PRESETS[doc.pageSetup.margins];
+  const margins = resolvePageMargins(doc.pageSetup);
   const isLandscape = doc.pageSetup.orientation === 'landscape';
+  const hf = doc.headerFooter;
 
-  const headerObj =
-    doc.headerFooter.enabled && doc.headerFooter.headerText
-      ? {
-          default: new Header({
-            children: [
-              new Paragraph({
-                alignment: AlignmentType.RIGHT,
+  const headers = hf.enabled
+    ? {
+        default: hf.headerText
+          ? new Header({
+              children: [
+                new Paragraph({
+                  alignment: AlignmentType.RIGHT,
+                  children: buildTokenRuns(hf.headerText),
+                }),
+              ],
+            })
+          : undefined,
+        first:
+          hf.differentFirstPage && hf.firstPageHeaderText
+            ? new Header({
                 children: [
-                  new TextRun({
-                    text: doc.headerFooter.headerText,
-                    size: 18,
-                    color: '64748B',
+                  new Paragraph({
+                    alignment: AlignmentType.RIGHT,
+                    children: buildTokenRuns(hf.firstPageHeaderText),
                   }),
                 ],
-              }),
-            ],
-          }),
-        }
-      : undefined;
+              })
+            : undefined,
+      }
+    : undefined;
 
-  const footerChildren: TextRun[] = [];
-  if (doc.headerFooter.enabled) {
-    if (doc.headerFooter.footerText) {
-      footerChildren.push(
-        new TextRun({
-          text: doc.headerFooter.footerText + (doc.headerFooter.showPageNumbers ? '   ·   ' : ''),
-          size: 18,
-          color: '64748B',
-        }),
-      );
-    }
-    if (doc.headerFooter.showPageNumbers) {
-      footerChildren.push(
-        new TextRun({ text: 'Halaman ', size: 18, color: '64748B' }),
-        new TextRun({ children: [PageNumber.CURRENT], size: 18, color: '64748B' }),
-        new TextRun({ text: ' dari ', size: 18, color: '64748B' }),
-        new TextRun({ children: [PageNumber.TOTAL_PAGES], size: 18, color: '64748B' }),
-      );
-    }
-  }
+  const defaultFooterTemplate =
+    hf.footerText || (hf.showPageNumbers ? 'Halaman {PAGE} dari {TOTAL}' : '');
 
-  const footerObj =
-    footerChildren.length > 0
-      ? {
-          default: new Footer({
-            children: [
-              new Paragraph({
-                alignment: AlignmentType.CENTER,
-                children: footerChildren,
-              }),
-            ],
-          }),
-        }
-      : undefined;
+  const footers = hf.enabled
+    ? {
+        default: defaultFooterTemplate
+          ? new Footer({
+              children: [
+                new Paragraph({
+                  alignment: AlignmentType.CENTER,
+                  children: buildTokenRuns(defaultFooterTemplate),
+                }),
+              ],
+            })
+          : undefined,
+        first:
+          hf.differentFirstPage && hf.firstPageFooterText
+            ? new Footer({
+                children: [
+                  new Paragraph({
+                    alignment: AlignmentType.CENTER,
+                    children: buildTokenRuns(hf.firstPageFooterText),
+                  }),
+                ],
+              })
+            : undefined,
+      }
+    : undefined;
 
   const docxDocument = new Document({
     title: doc.title,
     sections: [
       {
         properties: {
+          titlePage: hf.differentFirstPage,
           page: {
             size: {
               width: convertMillimetersToTwip(dims.widthMm),
@@ -536,8 +698,8 @@ export async function exportToDocx(doc: LokalDocument): Promise<void> {
             },
           },
         },
-        headers: headerObj,
-        footers: footerObj,
+        headers,
+        footers,
         children,
       },
     ],
@@ -549,7 +711,7 @@ export async function exportToDocx(doc: LokalDocument): Promise<void> {
 
 export function exportToPdf(doc: LokalDocument): void {
   const dims = PAPER_DIMENSIONS[doc.pageSetup.size];
-  const margins = MARGIN_PRESETS[doc.pageSetup.margins];
+  const margins = resolvePageMargins(doc.pageSetup);
   const isLandscape = doc.pageSetup.orientation === 'landscape';
   const widthMm = isLandscape ? dims.heightMm : dims.widthMm;
   const heightMm = isLandscape ? dims.widthMm : dims.heightMm;
@@ -633,6 +795,9 @@ function inlineNodeToMarkdown(node: Node): string {
   const el = node as HTMLElement;
   const tag = el.tagName.toLowerCase();
   if (tag === 'br') return '\n';
+  if (el.getAttribute('data-type') === 'math-inline') {
+    return `$${el.getAttribute('data-latex') || ''}$`;
+  }
 
   const inner = Array.from(el.childNodes).map(inlineNodeToMarkdown).join('');
   if (tag === 'strong' || tag === 'b') return `**${inner}**`;
@@ -653,8 +818,13 @@ export function exportToMarkdown(doc: LokalDocument): void {
 
   Array.from(parsed.body.children).forEach((el) => {
     const tag = el.tagName.toLowerCase();
-    if (el.getAttribute('data-type') === 'page-break') {
+    const dataType = el.getAttribute('data-type');
+    if (dataType === 'page-break') {
       out.push('---');
+      return;
+    }
+    if (dataType === 'math-block') {
+      out.push(`$$\n${el.getAttribute('data-latex') || ''}\n$$`);
       return;
     }
     if (tag === 'h1') out.push(`# ${inlineNodeToMarkdown(el).trim()}`);

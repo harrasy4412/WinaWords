@@ -1,53 +1,37 @@
 export type PageSize = 'A4' | 'Letter' | 'Legal';
 export type PageOrientation = 'portrait' | 'landscape';
-export type PageMarginPreset = 'normal' | 'narrow' | 'wide';
+export type PageMarginPreset = 'normal' | 'narrow' | 'wide' | 'custom';
 export type RibbonTab = 'beranda' | 'sisipkan' | 'tata_letak' | 'tinjau' | 'tampilan';
 export type TemplateId = 'kosong' | 'surat_resmi' | 'cv' | 'laporan';
 export type SaveStatus = 'saved' | 'saving' | 'unsaved' | 'error';
 
-export interface PageSetup {
-  size: PageSize;
-  orientation: PageOrientation;
-  margins: PageMarginPreset;
-}
+export type CustomStyleId =
+  | 'normal'
+  | 'title'
+  | 'subtitle'
+  | 'heading1'
+  | 'heading2'
+  | 'heading3'
+  | 'quote'
+  | 'code';
 
-export interface HeaderFooterConfig {
-  enabled: boolean;
-  headerText: string;
-  footerText: string;
-  showPageNumbers: boolean;
-}
-
-export interface LokalDocument {
-  id: string;
-  title: string;
-  content: string; // HTML string stored cleanly for TipTap
-  wordCount: number;
-  charCount: number;
-  pageSetup: PageSetup;
-  headerFooter: HeaderFooterConfig;
-  createdAt: number;
-  updatedAt: number;
-}
-
-export interface EditorSettings {
-  theme: 'light' | 'dark';
-  zoom: number; // 50 to 200
-  showRuler: boolean;
-  focusMode: boolean;
-}
-
-export interface PaperDimensions {
-  widthMm: number;
-  heightMm: number;
+export interface StyleDefinition {
+  id: CustomStyleId;
   label: string;
+  fontFamily: string;
+  fontSize: string;
+  color: string;
+  bold: boolean;
+  italic: boolean;
+  lineHeight: string;
 }
 
-export const PAPER_DIMENSIONS: Record<PageSize, PaperDimensions> = {
-  A4: { widthMm: 210, heightMm: 297, label: 'A4 (210 × 297 mm)' },
-  Letter: { widthMm: 215.9, heightMm: 279.4, label: 'Letter (216 × 279 mm)' },
-  Legal: { widthMm: 215.9, heightMm: 355.6, label: 'Legal (216 × 356 mm)' },
-};
+export type TableThemeId =
+  | 'classic'
+  | 'corporate_blue'
+  | 'minimal_gray'
+  | 'emerald_zebra'
+  | 'dark_slate';
 
 export interface MarginValues {
   topMm: number;
@@ -58,7 +42,68 @@ export interface MarginValues {
   description: string;
 }
 
-export const MARGIN_PRESETS: Record<PageMarginPreset, MarginValues> = {
+export interface PageSetup {
+  size: PageSize;
+  orientation: PageOrientation;
+  margins: PageMarginPreset;
+  customMargins?: {
+    topMm: number;
+    rightMm: number;
+    bottomMm: number;
+    leftMm: number;
+  };
+}
+
+export interface HeaderFooterConfig {
+  enabled: boolean;
+  differentFirstPage: boolean;
+  firstPageHeaderText: string;
+  firstPageFooterText: string;
+  headerText: string;
+  footerText: string;
+  showPageNumbers: boolean;
+}
+
+export interface LokalDocument {
+  id: string;
+  title: string;
+  content: string;
+  wordCount: number;
+  charCount: number;
+  pageSetup: PageSetup;
+  headerFooter: HeaderFooterConfig;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface EditorSettings {
+  theme: 'light' | 'dark';
+  zoom: number;
+  showRuler: boolean;
+  focusMode: boolean;
+}
+
+export interface PaperDimensions {
+  widthMm: number;
+  heightMm: number;
+  label: string;
+}
+
+export interface TocItem {
+  id: string;
+  level: 1 | 2 | 3;
+  text: string;
+  page: number;
+  pos: number;
+}
+
+export const PAPER_DIMENSIONS: Record<PageSize, PaperDimensions> = {
+  A4: { widthMm: 210, heightMm: 297, label: 'A4 (210 × 297 mm)' },
+  Letter: { widthMm: 215.9, heightMm: 279.4, label: 'Letter (216 × 279 mm)' },
+  Legal: { widthMm: 215.9, heightMm: 355.6, label: 'Legal (216 × 356 mm)' },
+};
+
+export const MARGIN_PRESETS: Record<Exclude<PageMarginPreset, 'custom'>, MarginValues> = {
   normal: {
     topMm: 25.4,
     rightMm: 25.4,
@@ -85,6 +130,116 @@ export const MARGIN_PRESETS: Record<PageMarginPreset, MarginValues> = {
   },
 };
 
+export function resolvePageMargins(setup: PageSetup): {
+  topMm: number;
+  rightMm: number;
+  bottomMm: number;
+  leftMm: number;
+} {
+  if (setup.margins === 'custom' && setup.customMargins) {
+    return setup.customMargins;
+  }
+  const preset = setup.margins === 'custom' ? 'normal' : setup.margins;
+  const v = MARGIN_PRESETS[preset] ?? MARGIN_PRESETS.normal;
+  return {
+    topMm: v.topMm,
+    rightMm: v.rightMm,
+    bottomMm: v.bottomMm,
+    leftMm: v.leftMm,
+  };
+}
+
+export const DEFAULT_STYLES: Record<CustomStyleId, StyleDefinition> = {
+  normal: {
+    id: 'normal',
+    label: 'Normal',
+    fontFamily: 'Calibri, "Segoe UI", system-ui, sans-serif',
+    fontSize: '11pt',
+    color: '#111827',
+    bold: false,
+    italic: false,
+    lineHeight: '1.5',
+  },
+  title: {
+    id: 'title',
+    label: 'Judul',
+    fontFamily: 'Calibri, "Segoe UI", system-ui, sans-serif',
+    fontSize: '26pt',
+    color: '#0f172a',
+    bold: true,
+    italic: false,
+    lineHeight: '1.2',
+  },
+  subtitle: {
+    id: 'subtitle',
+    label: 'Subjudul',
+    fontFamily: 'Calibri, "Segoe UI", system-ui, sans-serif',
+    fontSize: '14pt',
+    color: '#475569',
+    bold: false,
+    italic: true,
+    lineHeight: '1.35',
+  },
+  heading1: {
+    id: 'heading1',
+    label: 'Heading 1',
+    fontFamily: 'Calibri, "Segoe UI", system-ui, sans-serif',
+    fontSize: '20pt',
+    color: '#1e3a8a',
+    bold: true,
+    italic: false,
+    lineHeight: '1.25',
+  },
+  heading2: {
+    id: 'heading2',
+    label: 'Heading 2',
+    fontFamily: 'Calibri, "Segoe UI", system-ui, sans-serif',
+    fontSize: '15pt',
+    color: '#1d4ed8',
+    bold: true,
+    italic: false,
+    lineHeight: '1.3',
+  },
+  heading3: {
+    id: 'heading3',
+    label: 'Heading 3',
+    fontFamily: 'Calibri, "Segoe UI", system-ui, sans-serif',
+    fontSize: '12.5pt',
+    color: '#334155',
+    bold: true,
+    italic: false,
+    lineHeight: '1.35',
+  },
+  quote: {
+    id: 'quote',
+    label: 'Kutipan',
+    fontFamily: 'Georgia, serif',
+    fontSize: '11pt',
+    color: '#475569',
+    bold: false,
+    italic: true,
+    lineHeight: '1.55',
+  },
+  code: {
+    id: 'code',
+    label: 'Kode',
+    fontFamily: '"Courier New", Courier, monospace',
+    fontSize: '10pt',
+    color: '#0f172a',
+    bold: false,
+    italic: false,
+    lineHeight: '1.45',
+  },
+};
+
+export const TABLE_THEMES: { id: TableThemeId; label: string; headerBg: string; border: string }[] = [
+  { id: 'classic', label: 'Klasik Polos', headerBg: '#f1f5f9', border: '#94a3b8' },
+  { id: 'corporate_blue', label: 'Biru Korporat', headerBg: '#1e40af', border: '#93c5fd' },
+  { id: 'minimal_gray', label: 'Abu Minimalis', headerBg: '#334155', border: '#cbd5e1' },
+  { id: 'emerald_zebra', label: 'Hijau Zebra', headerBg: '#047857', border: '#a7f3d0' },
+  { id: 'dark_slate', label: 'Gelap Elegan', headerBg: '#0f172a', border: '#64748b' },
+];
+
 export const FONT_FAMILIES = [
   { label: 'Calibri (Default)', value: 'Calibri, "Segoe UI", system-ui, sans-serif' },
   { label: 'Segoe UI', value: '"Segoe UI", system-ui, sans-serif' },
@@ -98,7 +253,7 @@ export const FONT_FAMILIES = [
 ];
 
 export const FONT_SIZES = [
-  '8pt', '9pt', '10pt', '11pt', '12pt', '14pt', '16pt', '18pt', '20pt', '24pt', '28pt', '36pt', '48pt', '72pt',
+  '8pt', '9pt', '10pt', '11pt', '12pt', '14pt', '16pt', '18pt', '20pt', '24pt', '26pt', '28pt', '36pt', '48pt', '72pt',
 ];
 
 export const LINE_HEIGHTS = [

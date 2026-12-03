@@ -3,22 +3,31 @@ import { useEditor } from '@tiptap/react';
 import { AlertCircle, CheckCircle2, Info, Loader2, X } from 'lucide-react';
 import { ContextMenu } from './components/ContextMenu';
 import { DocumentTabs } from './components/DocumentTabs';
-import { EditorWorkspace } from './components/EditorWorkspace';
+import { EditorWorkspace, PAGE_GAP_PX } from './components/EditorWorkspace';
 import { FileMenuModal } from './components/FileMenuModal';
 import { FindReplacePanel } from './components/FindReplacePanel';
+import { ChartEditorModal } from './components/modals/ChartEditorModal';
+import { MathEditorModal } from './components/modals/MathEditorModal';
+import { StyleEditorModal } from './components/modals/StyleEditorModal';
+import { SymbolPickerModal } from './components/modals/SymbolPickerModal';
 import { Ribbon } from './components/Ribbon';
 import { StatusBar } from './components/StatusBar';
 import { TitleBar } from './components/TitleBar';
 import { useAutoSave } from './hooks/useAutoSave';
 import { useKeyboardShortcuts } from './hooks/useKeyboardShortcuts';
 import { createEditorExtensions } from './lib/extensions';
+import { paginationPluginKey, type PaginationMetrics } from './lib/pagination';
 import { useDocStore } from './store/useDocStore';
+import { PAPER_DIMENSIONS, resolvePageMargins } from './types/document';
+
+const MM_TO_PX = 96 / 25.4;
 
 export default function App() {
   const initialized = useDocStore((s) => s.initialized);
   const documents = useDocStore((s) => s.documents);
   const activeDocId = useDocStore((s) => s.activeDocId);
   const settings = useDocStore((s) => s.settings);
+  const customStyles = useDocStore((s) => s.customStyles);
   const toast = useDocStore((s) => s.toast);
   const initStore = useDocStore((s) => s.initStore);
   const updateDocumentContent = useDocStore((s) => s.updateDocumentContent);
@@ -29,11 +38,34 @@ export default function App() {
   const [pageCount, setPageCount] = useState(1);
   const [currentPage, setCurrentPage] = useState(1);
   const [contextMenuPos, setContextMenuPos] = useState<{ x: number; y: number } | null>(null);
+  const [headerFooterEditRequest, setHeaderFooterEditRequest] = useState<{
+    pageNum: number;
+    area: 'header' | 'footer';
+  } | null>(null);
   const [, setSelectionTick] = useState(0);
 
-  // Track activeDocId in ref so TipTap onUpdate always writes to current document
   const activeDocIdRef = useRef<string | null>(activeDocId);
   const isHydratingRef = useRef(false);
+
+  const metricsRef = useRef<PaginationMetrics>({
+    pageWidthPx: 794,
+    pageHeightPx: 1123,
+    topMarginPx: 96,
+    bottomMarginPx: 96,
+    leftMarginPx: 96,
+    rightMarginPx: 96,
+    gapPx: PAGE_GAP_PX,
+    headerFooter: {
+      enabled: false,
+      differentFirstPage: false,
+      firstPageHeaderText: '',
+      firstPageFooterText: '',
+      headerText: '',
+      footerText: '',
+      showPageNumbers: true,
+    },
+    onEditHeaderFooter: (pageNum, area) => setHeaderFooterEditRequest({ pageNum, area }),
+  });
 
   useEffect(() => {
     activeDocIdRef.current = activeDocId;
@@ -43,12 +75,46 @@ export default function App() {
     void initStore();
   }, [initStore]);
 
-  // Sync Tailwind dark class on <html>
   useEffect(() => {
     document.documentElement.classList.toggle('dark', settings.theme === 'dark');
   }, [settings.theme]);
 
-  const extensions = useMemo(() => createEditorExtensions(), []);
+  // Apply custom Style Gallery CSS variables globally
+  useEffect(() => {
+    const root = document.documentElement.style;
+    root.setProperty('--style-normal-font', customStyles.normal.fontFamily);
+    root.setProperty('--style-normal-size', customStyles.normal.fontSize);
+    root.setProperty('--style-normal-color', customStyles.normal.color);
+    root.setProperty('--style-normal-lh', customStyles.normal.lineHeight);
+
+    root.setProperty('--style-h1-font', customStyles.heading1.fontFamily);
+    root.setProperty('--style-h1-size', customStyles.heading1.fontSize);
+    root.setProperty('--style-h1-color', customStyles.heading1.color);
+    root.setProperty('--style-h1-lh', customStyles.heading1.lineHeight);
+
+    root.setProperty('--style-h2-font', customStyles.heading2.fontFamily);
+    root.setProperty('--style-h2-size', customStyles.heading2.fontSize);
+    root.setProperty('--style-h2-color', customStyles.heading2.color);
+    root.setProperty('--style-h2-lh', customStyles.heading2.lineHeight);
+
+    root.setProperty('--style-h3-font', customStyles.heading3.fontFamily);
+    root.setProperty('--style-h3-size', customStyles.heading3.fontSize);
+    root.setProperty('--style-h3-color', customStyles.heading3.color);
+    root.setProperty('--style-h3-lh', customStyles.heading3.lineHeight);
+
+    root.setProperty('--style-quote-font', customStyles.quote.fontFamily);
+    root.setProperty('--style-quote-size', customStyles.quote.fontSize);
+    root.setProperty('--style-quote-color', customStyles.quote.color);
+
+    root.setProperty('--style-code-font', customStyles.code.fontFamily);
+    root.setProperty('--style-code-size', customStyles.code.fontSize);
+    root.setProperty('--style-code-color', customStyles.code.color);
+  }, [customStyles]);
+
+  const extensions = useMemo(
+    () => createEditorExtensions(() => metricsRef.current),
+    [],
+  );
 
   const editor = useEditor({
     extensions,
@@ -74,12 +140,44 @@ export default function App() {
     onSelectionUpdate: () => {
       setSelectionTick((t) => (t + 1) % 10000);
     },
-    onTransaction: () => {
+    onTransaction: ({ editor: ed }) => {
+      const pState = paginationPluginKey.getState(ed.state);
+      if (pState && pState.totalPages !== pageCount) {
+        setPageCount(pState.totalPages);
+      }
       setSelectionTick((t) => (t + 1) % 10000);
     },
   });
 
-  // Sync editor content whenever switching documents or importing
+  // Update pagination metrics whenever active document's page setup or header/footer changes
+  useEffect(() => {
+    if (!activeDoc) return;
+    const dims = PAPER_DIMENSIONS[activeDoc.pageSetup.size];
+    const margins = resolvePageMargins(activeDoc.pageSetup);
+    const isLandscape = activeDoc.pageSetup.orientation === 'landscape';
+    const wMm = isLandscape ? dims.heightMm : dims.widthMm;
+    const hMm = isLandscape ? dims.widthMm : dims.heightMm;
+
+    metricsRef.current = {
+      pageWidthPx: Math.round(wMm * MM_TO_PX),
+      pageHeightPx: Math.round(hMm * MM_TO_PX),
+      topMarginPx: Math.round(margins.topMm * MM_TO_PX),
+      bottomMarginPx: Math.round(margins.bottomMm * MM_TO_PX),
+      leftMarginPx: Math.round(margins.leftMm * MM_TO_PX),
+      rightMarginPx: Math.round(margins.rightMm * MM_TO_PX),
+      gapPx: PAGE_GAP_PX,
+      headerFooter: activeDoc.headerFooter,
+      onEditHeaderFooter: (pageNum, area) => setHeaderFooterEditRequest({ pageNum, area }),
+    };
+
+    if (editor && !editor.isDestroyed) {
+      // Trigger a benign non-doc-changing dispatch so decorations re-render and pagination re-measures
+      const tr = editor.state.tr.setMeta('addToHistory', false);
+      editor.view.dispatch(tr);
+    }
+  }, [activeDoc, editor]);
+
+  // Hydrate content when switching active document tab
   const lastLoadedDocKeyRef = useRef<string>('');
   useEffect(() => {
     if (!editor || !activeDoc) return;
@@ -123,9 +221,13 @@ export default function App() {
         editor={editor}
         activeDoc={activeDoc}
         pageCount={pageCount}
-        onPageCountChange={setPageCount}
         onCurrentPageChange={setCurrentPage}
         onOpenContextMenu={(x, y) => setContextMenuPos({ x, y })}
+        headerFooterEditRequest={headerFooterEditRequest}
+        onCloseHeaderFooterEdit={() => setHeaderFooterEditRequest(null)}
+        onRequestEditHeaderFooter={(pageNum, area) =>
+          setHeaderFooterEditRequest({ pageNum, area })
+        }
       />
 
       {!settings.focusMode && (
@@ -144,6 +246,10 @@ export default function App() {
         onClose={() => setContextMenuPos(null)}
       />
       <FileMenuModal />
+      <MathEditorModal editor={editor} />
+      <SymbolPickerModal editor={editor} />
+      <ChartEditorModal editor={editor} />
+      <StyleEditorModal />
 
       {/* Toast Notifications */}
       {toast && (

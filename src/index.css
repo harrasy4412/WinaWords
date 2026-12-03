@@ -1,10 +1,33 @@
 @import "tailwindcss";
+@import "katex/dist/katex.min.css";
 @custom-variant dark (&:where(.dark, .dark *));
 
 @layer base {
   :root {
     --font-ui: "Segoe UI", -apple-system, BlinkMacSystemFont, "Helvetica Neue", Arial, sans-serif;
     --font-doc: Calibri, "Segoe UI", Arial, sans-serif;
+    --style-normal-font: Calibri, "Segoe UI", system-ui, sans-serif;
+    --style-normal-size: 11pt;
+    --style-normal-color: #111827;
+    --style-normal-lh: 1.5;
+    --style-h1-font: Calibri, "Segoe UI", system-ui, sans-serif;
+    --style-h1-size: 20pt;
+    --style-h1-color: #1e3a8a;
+    --style-h1-lh: 1.25;
+    --style-h2-font: Calibri, "Segoe UI", system-ui, sans-serif;
+    --style-h2-size: 15pt;
+    --style-h2-color: #1d4ed8;
+    --style-h2-lh: 1.3;
+    --style-h3-font: Calibri, "Segoe UI", system-ui, sans-serif;
+    --style-h3-size: 12.5pt;
+    --style-h3-color: #334155;
+    --style-h3-lh: 1.35;
+    --style-quote-font: Georgia, serif;
+    --style-quote-size: 11pt;
+    --style-quote-color: #475569;
+    --style-code-font: "Courier New", Courier, monospace;
+    --style-code-size: 10pt;
+    --style-code-color: #0f172a;
   }
 
   html,
@@ -44,10 +67,10 @@
 
 /* TipTap / ProseMirror Document Styles inside the Paper Sheet */
 .lokaldoc-editor {
-  font-family: var(--font-doc);
-  font-size: 11pt;
-  line-height: 1.5;
-  color: #111827;
+  font-family: var(--style-normal-font);
+  font-size: var(--style-normal-size);
+  line-height: var(--style-normal-lh);
+  color: var(--style-normal-color);
   outline: none;
   min-height: 100%;
   word-wrap: break-word;
@@ -60,28 +83,31 @@
 }
 
 .lokaldoc-editor h1 {
-  font-size: 22pt;
+  font-family: var(--style-h1-font);
+  font-size: var(--style-h1-size);
   font-weight: 700;
-  line-height: 1.25;
-  color: #1e3a8a;
+  line-height: var(--style-h1-lh);
+  color: var(--style-h1-color);
   margin-top: 0.8em;
   margin-bottom: 0.4em;
 }
 
 .lokaldoc-editor h2 {
-  font-size: 16pt;
+  font-family: var(--style-h2-font);
+  font-size: var(--style-h2-size);
   font-weight: 600;
-  line-height: 1.3;
-  color: #1d4ed8;
+  line-height: var(--style-h2-lh);
+  color: var(--style-h2-color);
   margin-top: 0.75em;
   margin-bottom: 0.35em;
 }
 
 .lokaldoc-editor h3 {
-  font-size: 13pt;
+  font-family: var(--style-h3-font);
+  font-size: var(--style-h3-size);
   font-weight: 600;
-  line-height: 1.35;
-  color: #334155;
+  line-height: var(--style-h3-lh);
+  color: var(--style-h3-color);
   margin-top: 0.6em;
   margin-bottom: 0.3em;
 }
@@ -137,13 +163,31 @@
 }
 
 .lokaldoc-editor blockquote {
+  font-family: var(--style-quote-font);
+  font-size: var(--style-quote-size);
   border-left: 3px solid #cbd5e1;
   padding-left: 1em;
   margin-left: 0;
   margin-right: 0;
   margin-bottom: 0.75em;
-  color: #475569;
+  color: var(--style-quote-color);
   font-style: italic;
+}
+
+.lokaldoc-editor pre,
+.lokaldoc-editor code {
+  font-family: var(--style-code-font);
+  font-size: var(--style-code-size);
+  color: var(--style-code-color);
+}
+
+.lokaldoc-editor pre {
+  background-color: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-radius: 4px;
+  padding: 0.75em 1em;
+  margin-bottom: 0.75em;
+  overflow-x: auto;
 }
 
 .lokaldoc-editor hr {
@@ -158,19 +202,6 @@
   cursor: pointer;
 }
 
-.lokaldoc-editor img {
-  max-width: 100%;
-  height: auto;
-  display: block;
-  margin: 0.75em auto;
-  border-radius: 2px;
-}
-
-.lokaldoc-editor img.ProseMirror-selectednode {
-  outline: 2px solid #2563eb;
-  outline-offset: 2px;
-}
-
 /* Tables inside Document */
 .lokaldoc-editor table {
   border-collapse: collapse;
@@ -178,6 +209,10 @@
   width: 100%;
   margin: 0.75em 0;
   overflow: hidden;
+}
+
+.lokaldoc-editor thead {
+  display: table-header-group;
 }
 
 .lokaldoc-editor td,
@@ -194,6 +229,72 @@
   font-weight: 600;
   text-align: left;
   background-color: #f1f5f9;
+}
+
+/* Table Gallery Themes */
+.lokaldoc-editor table[data-table-theme="corporate_blue"] th {
+  background-color: #1e40af;
+  color: #ffffff;
+  border-color: #1e3a8a;
+}
+.lokaldoc-editor table[data-table-theme="corporate_blue"] td {
+  border-color: #bfdbfe;
+}
+.lokaldoc-editor table[data-table-theme="corporate_blue"] tr:nth-child(even) td {
+  background-color: #eff6ff;
+}
+
+.lokaldoc-editor table[data-table-theme="minimal_gray"] th {
+  background-color: #334155;
+  color: #ffffff;
+  border-color: #334155;
+}
+.lokaldoc-editor table[data-table-theme="minimal_gray"] td {
+  border-left: none;
+  border-right: none;
+  border-color: #cbd5e1;
+}
+
+.lokaldoc-editor table[data-table-theme="emerald_zebra"] th {
+  background-color: #047857;
+  color: #ffffff;
+  border-color: #065f46;
+}
+.lokaldoc-editor table[data-table-theme="emerald_zebra"] td {
+  border-color: #a7f3d0;
+}
+.lokaldoc-editor table[data-table-theme="emerald_zebra"] tr:nth-child(even) td {
+  background-color: #ecfdf5;
+}
+
+.lokaldoc-editor table[data-table-theme="dark_slate"] th {
+  background-color: #0f172a;
+  color: #ffffff;
+  border-color: #334155;
+}
+.lokaldoc-editor table[data-table-theme="dark_slate"] td {
+  border-color: #94a3b8;
+}
+.lokaldoc-editor table[data-table-theme="dark_slate"] tr:nth-child(even) td {
+  background-color: #f8fafc;
+}
+
+/* Custom Table Border Styles */
+.lokaldoc-editor table[data-border-style="none"] td,
+.lokaldoc-editor table[data-border-style="none"] th {
+  border-style: none !important;
+}
+.lokaldoc-editor table[data-border-style="dashed"] td,
+.lokaldoc-editor table[data-border-style="dashed"] th {
+  border-style: dashed !important;
+}
+.lokaldoc-editor table[data-border-style="dotted"] td,
+.lokaldoc-editor table[data-border-style="dotted"] th {
+  border-style: dotted !important;
+}
+.lokaldoc-editor table[data-border-style="solid"] td,
+.lokaldoc-editor table[data-border-style="solid"] th {
+  border-style: solid !important;
 }
 
 .lokaldoc-editor .selectedCell::after {
@@ -215,7 +316,8 @@
   bottom: -2px;
   width: 4px;
   background-color: #2563eb;
-  pointer-events: none;
+  cursor: col-resize;
+  z-index: 10;
 }
 
 .lokaldoc-editor .tableWrapper {
@@ -238,8 +340,8 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  margin: 1.5em -12px;
-  height: 22px;
+  margin: 0.75em 0;
+  height: 18px;
   user-select: none;
   cursor: default;
 }
@@ -250,22 +352,59 @@
   left: 0;
   right: 0;
   top: 50%;
-  border-top: 1.5px dashed #94a3b8;
+  border-top: 1px dashed #93c5fd;
 }
 
 .lokaldoc-editor .lokaldoc-page-break span {
   position: relative;
   background: #ffffff;
-  padding: 0 10px;
-  font-size: 10px;
+  padding: 0 8px;
+  font-size: 9px;
   font-weight: 600;
   letter-spacing: 0.04em;
-  color: #64748b;
+  color: #3b82f6;
   text-transform: uppercase;
 }
 
-.lokaldoc-editor .lokaldoc-page-break.ProseMirror-selectednode::before {
-  border-top-color: #2563eb;
+/* Real-time Multi-Page Visual Spacer Widget */
+.lokaldoc-page-spacer {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  user-select: none;
+  pointer-events: auto;
+  box-sizing: border-box;
+  margin-left: calc(var(--page-margin-left, 25.4mm) * -1);
+  margin-right: calc(var(--page-margin-right, 25.4mm) * -1);
+  width: calc(100% + var(--page-margin-left, 25.4mm) + var(--page-margin-right, 25.4mm));
+}
+
+/* Footnote & Endnote Inline Badges */
+.lokaldoc-footnote-ref,
+.lokaldoc-endnote-ref {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 0.72em;
+  font-weight: 700;
+  vertical-align: super;
+  line-height: 1;
+  padding: 0 3px;
+  margin: 0 1px;
+  border-radius: 3px;
+  cursor: pointer;
+  user-select: none;
+}
+
+.lokaldoc-footnote-ref {
+  color: #1d4ed8;
+  background-color: #dbeafe;
+}
+
+.lokaldoc-endnote-ref {
+  color: #7c3aed;
+  background-color: #ede9fe;
 }
 
 /* Print / PDF Export Styles */
@@ -300,6 +439,14 @@
     transform: none !important;
     width: 100% !important;
     min-height: auto !important;
+    padding: 0 !important;
+    background: transparent !important;
+  }
+
+  .lokaldoc-page-backdrop,
+  .lokaldoc-page-spacer,
+  .page-guide-overlay {
+    display: none !important;
   }
 
   .lokaldoc-page-break {
@@ -311,8 +458,7 @@
   }
 
   .lokaldoc-page-break::before,
-  .lokaldoc-page-break span,
-  .page-guide-overlay {
+  .lokaldoc-page-break span {
     display: none !important;
   }
 }

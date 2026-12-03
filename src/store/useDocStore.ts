@@ -5,18 +5,23 @@ import {
   saveDocument,
 } from '../lib/db';
 import { getTemplateById } from '../lib/templates';
-import type {
-  EditorSettings,
-  HeaderFooterConfig,
-  LokalDocument,
-  PageSetup,
-  RibbonTab,
-  SaveStatus,
-  TemplateId,
+import {
+  DEFAULT_STYLES,
+  resolvePageMargins,
+  type CustomStyleId,
+  type EditorSettings,
+  type HeaderFooterConfig,
+  type LokalDocument,
+  type PageSetup,
+  type RibbonTab,
+  type SaveStatus,
+  type StyleDefinition,
+  type TemplateId,
 } from '../types/document';
 
 const SETTINGS_STORAGE_KEY = 'lokaldoc_settings_v1';
 const SESSION_TABS_KEY = 'lokaldoc_open_tabs_v1';
+const CUSTOM_STYLES_KEY = 'lokaldoc_custom_styles_v1';
 
 const DEFAULT_SETTINGS: EditorSettings = {
   theme: 'light',
@@ -34,7 +39,7 @@ function loadSettings(): EditorSettings {
       theme: parsed.theme === 'dark' ? 'dark' : 'light',
       zoom: typeof parsed.zoom === 'number' ? Math.min(200, Math.max(50, parsed.zoom)) : 100,
       showRuler: typeof parsed.showRuler === 'boolean' ? parsed.showRuler : true,
-      focusMode: false, // always start outside focus mode so UI is visible
+      focusMode: false,
     };
   } catch {
     return DEFAULT_SETTINGS;
@@ -45,7 +50,32 @@ function persistSettings(settings: EditorSettings) {
   try {
     localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(settings));
   } catch {
-    // ignore storage errors for preferences
+    // ignore
+  }
+}
+
+function loadCustomStyles(): Record<CustomStyleId, StyleDefinition> {
+  try {
+    const raw = localStorage.getItem(CUSTOM_STYLES_KEY);
+    if (!raw) return DEFAULT_STYLES;
+    const parsed = JSON.parse(raw) as Partial<Record<CustomStyleId, Partial<StyleDefinition>>>;
+    const merged = { ...DEFAULT_STYLES };
+    (Object.keys(DEFAULT_STYLES) as CustomStyleId[]).forEach((key) => {
+      if (parsed[key]) {
+        merged[key] = { ...DEFAULT_STYLES[key], ...parsed[key], id: key };
+      }
+    });
+    return merged;
+  } catch {
+    return DEFAULT_STYLES;
+  }
+}
+
+function persistCustomStyles(styles: Record<CustomStyleId, StyleDefinition>) {
+  try {
+    localStorage.setItem(CUSTOM_STYLES_KEY, JSON.stringify(styles));
+  } catch {
+    // ignore
   }
 }
 
@@ -58,6 +88,27 @@ function persistTabs(openTabIds: string[], activeDocId: string | null) {
   } catch {
     // ignore
   }
+}
+
+function normalizeDocument(doc: LokalDocument): LokalDocument {
+  return {
+    ...doc,
+    pageSetup: {
+      size: doc.pageSetup?.size ?? 'A4',
+      orientation: doc.pageSetup?.orientation ?? 'portrait',
+      margins: doc.pageSetup?.margins ?? 'normal',
+      customMargins: doc.pageSetup?.customMargins,
+    },
+    headerFooter: {
+      enabled: doc.headerFooter?.enabled ?? false,
+      differentFirstPage: doc.headerFooter?.differentFirstPage ?? false,
+      firstPageHeaderText: doc.headerFooter?.firstPageHeaderText ?? '',
+      firstPageFooterText: doc.headerFooter?.firstPageFooterText ?? '',
+      headerText: doc.headerFooter?.headerText ?? '',
+      footerText: doc.headerFooter?.footerText ?? '',
+      showPageNumbers: doc.headerFooter?.showPageNumbers ?? true,
+    },
+  };
 }
 
 export function countWordsFromHtml(html: string): { words: number; chars: number } {
@@ -91,9 +142,16 @@ interface DocStoreState {
   saveStatus: SaveStatus;
   saveError: string | null;
   settings: EditorSettings;
+  customStyles: Record<CustomStyleId, StyleDefinition>;
   activeRibbonTab: RibbonTab;
   isFileMenuOpen: boolean;
   isFindReplaceOpen: boolean;
+  isMathModalOpen: boolean;
+  isSymbolModalOpen: boolean;
+  isChartModalOpen: boolean;
+  isStyleModalOpen: boolean;
+  editingChartPos: number | null;
+  editingMathPos: { pos: number; latex: string; displayMode: boolean } | null;
   toast: ToastMessage | null;
 
   initStore: () => Promise<void>;
@@ -106,14 +164,27 @@ interface DocStoreState {
   deleteDocument: (id: string) => Promise<void>;
   duplicateAsDocument: (id: string, newTitle: string) => Promise<LokalDocument | null>;
   updatePageSetup: (id: string, setup: Partial<PageSetup>) => Promise<void>;
+  updateCustomMargins: (
+    id: string,
+    margins: Partial<{ topMm: number; rightMm: number; bottomMm: number; leftMm: number }>,
+  ) => Promise<void>;
   updateHeaderFooter: (id: string, hf: Partial<HeaderFooterConfig>) => Promise<void>;
   saveDocumentNow: (id: string) => Promise<void>;
   setSaveStatus: (status: SaveStatus, error?: string | null) => void;
 
   updateSettings: (partial: Partial<EditorSettings>) => void;
+  updateCustomStyle: (id: CustomStyleId, partial: Partial<StyleDefinition>) => void;
+  resetCustomStyles: () => void;
   setActiveRibbonTab: (tab: RibbonTab) => void;
   setFileMenuOpen: (open: boolean) => void;
   setFindReplaceOpen: (open: boolean) => void;
+  setMathModalOpen: (
+    open: boolean,
+    editing?: { pos: number; latex: string; displayMode: boolean } | null,
+  ) => void;
+  setSymbolModalOpen: (open: boolean) => void;
+  setChartModalOpen: (open: boolean, editingPos?: number | null) => void;
+  setStyleModalOpen: (open: boolean) => void;
   showToast: (type: ToastMessage['type'], text: string) => void;
   clearToast: () => void;
 }
@@ -126,15 +197,23 @@ export const useDocStore = create<DocStoreState>((set, get) => ({
   saveStatus: 'saved',
   saveError: null,
   settings: loadSettings(),
+  customStyles: loadCustomStyles(),
   activeRibbonTab: 'beranda',
   isFileMenuOpen: false,
   isFindReplaceOpen: false,
+  isMathModalOpen: false,
+  isSymbolModalOpen: false,
+  isChartModalOpen: false,
+  isStyleModalOpen: false,
+  editingChartPos: null,
+  editingMathPos: null,
   toast: null,
 
   initStore: async () => {
     if (get().initialized) return;
     try {
-      let docs = await getAllDocuments();
+      const rawDocs = await getAllDocuments();
+      let docs = rawDocs.map(normalizeDocument);
 
       if (docs.length === 0) {
         const welcomeDoc: LokalDocument = {
@@ -145,19 +224,22 @@ export const useDocStore = create<DocStoreState>((set, get) => ({
             <p><strong>LokalDoc</strong> adalah pengolah kata modern yang berjalan <strong>100% secara lokal dan luring (offline)</strong> langsung di peramban Anda. Seluruh dokumen disimpan otomatis ke penyimpanan lokal peramban (<em>IndexedDB</em>) tanpa koneksi internet, tanpa akun, dan tanpa server eksternal.</p>
             <h2>Fitur Utama yang Dapat Anda Gunakan</h2>
             <ul>
-              <li><strong>Format Teks Lengkap</strong>: Ubah jenis dan ukuran huruf, warna teks, sorotan, perataan paragraf, spasi baris, indentasi, daftar tugas, serta gaya judul.</li>
-              <li><strong>Sisipkan Elemen Kaya</strong>: Tambahkan tabel dinamis, gambar langsung dari perangkat Anda, tautan, pemisah halaman, serta header dan footer bernomor halaman otomatis.</li>
-              <li><strong>Impor &amp; Ekspor Fleksibel</strong>: Buka berkas <code>.docx</code>, <code>.txt</code>, <code>.html</code>, atau <code>.md</code>, dan ekspor kembali ke <code>.docx</code> maupun <code>.pdf</code> siap cetak.</li>
+              <li><strong>Paginasi &amp; Tata Letak Nyata</strong>: Halaman otomatis terpecah sesuai ukuran kertas (A4, Letter, Legal), dilengkapi header &amp; footer yang dapat disunting langsung menggunakan token <code>{PAGE}</code> dan <code>{TOTAL}</code>.</li>
+              <li><strong>Navigasi &amp; Referensi Ilmiah</strong>: Sisipkan Daftar Isi otomatis dari Heading 1–3, catatan kaki (<em>footnote</em>), catatan akhir (<em>endnote</em>), serta persamaan matematika KaTeX.</li>
+              <li><strong>Tabel, Gambar, Bentuk &amp; Grafik</strong>: Gabung/pisah sel tabel, atur gaya tabel siap pakai, pangkas &amp; putar gambar, tambah bentuk/kotak teks, serta buat grafik Chart.js langsung dari data tabel.</li>
             </ul>
-            <blockquote>Tips: Tekan <strong>Ctrl+S</strong> untuk menyimpan seketika, <strong>Ctrl+F</strong> untuk mencari &amp; mengganti teks, atau klik tab <strong>File</strong> untuk membuka templat Surat Resmi, CV, dan Laporan.</blockquote>
+            <blockquote>Tips: Klik ganda area atas atau bawah halaman untuk menyunting header &amp; footer, atau gunakan penggaris di atas kertas untuk menggeser margin dan indentasi paragraf secara langsung.</blockquote>
           `,
-          wordCount: 118,
-          charCount: 842,
+          wordCount: 152,
+          charCount: 1096,
           pageSetup: { size: 'A4', orientation: 'portrait', margins: 'normal' },
           headerFooter: {
-            enabled: false,
-            headerText: 'Dokumen LokalDoc',
-            footerText: 'Dibuat secara luring dengan LokalDoc',
+            enabled: true,
+            differentFirstPage: false,
+            firstPageHeaderText: '',
+            firstPageFooterText: '',
+            headerText: 'LokalDoc · Dokumen Lokal',
+            footerText: 'Halaman {PAGE} dari {TOTAL}',
             showPageNumbers: true,
           },
           createdAt: Date.now(),
@@ -199,7 +281,6 @@ export const useDocStore = create<DocStoreState>((set, get) => ({
       });
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Gagal memuat penyimpanan lokal.';
-      // Fallback in-memory document if IndexedDB is completely blocked
       const fallback: LokalDocument = {
         id: generateId(),
         title: 'Dokumen Sementara',
@@ -209,8 +290,11 @@ export const useDocStore = create<DocStoreState>((set, get) => ({
         pageSetup: { size: 'A4', orientation: 'portrait', margins: 'normal' },
         headerFooter: {
           enabled: false,
+          differentFirstPage: false,
+          firstPageHeaderText: '',
+          firstPageFooterText: '',
           headerText: '',
-          footerText: '',
+          footerText: 'Halaman {PAGE} dari {TOTAL}',
           showPageNumbers: true,
         },
         createdAt: Date.now(),
@@ -242,8 +326,11 @@ export const useDocStore = create<DocStoreState>((set, get) => ({
       pageSetup: { size: 'A4', orientation: 'portrait', margins: 'normal' },
       headerFooter: {
         enabled: false,
+        differentFirstPage: false,
+        firstPageHeaderText: '',
+        firstPageFooterText: '',
         headerText: '',
-        footerText: '',
+        footerText: 'Halaman {PAGE} dari {TOTAL}',
         showPageNumbers: true,
       },
       createdAt: now,
@@ -284,13 +371,12 @@ export const useDocStore = create<DocStoreState>((set, get) => ({
   closeTab: (id: string) => {
     const { openTabIds, activeDocId, documents } = get();
     if (openTabIds.length <= 1) {
-      // Keep at least one tab open, or switch to another existing doc
       const other = documents.find((d) => d.id !== id);
       if (other) {
         set({ openTabIds: [other.id], activeDocId: other.id });
         persistTabs([other.id], other.id);
       } else {
-        get().createDocument('kosong');
+        void get().createDocument('kosong');
       }
       return;
     }
@@ -448,6 +534,22 @@ export const useDocStore = create<DocStoreState>((set, get) => ({
     }
   },
 
+  updateCustomMargins: async (id, margins) => {
+    const current = get().documents.find((d) => d.id === id);
+    if (!current) return;
+    const base = resolvePageMargins(current.pageSetup);
+    const nextMargins = {
+      topMm: margins.topMm ?? base.topMm,
+      rightMm: Math.max(5, Math.min(80, margins.rightMm ?? base.rightMm)),
+      bottomMm: margins.bottomMm ?? base.bottomMm,
+      leftMm: Math.max(5, Math.min(80, margins.leftMm ?? base.leftMm)),
+    };
+    await get().updatePageSetup(id, {
+      margins: 'custom',
+      customMargins: nextMargins,
+    });
+  },
+
   updateHeaderFooter: async (id: string, hf: Partial<HeaderFooterConfig>) => {
     let updated: LokalDocument | undefined;
     set((state) => ({
@@ -497,9 +599,30 @@ export const useDocStore = create<DocStoreState>((set, get) => ({
     persistSettings(next);
   },
 
+  updateCustomStyle: (id, partial) => {
+    const current = get().customStyles;
+    const next = {
+      ...current,
+      [id]: { ...current[id], ...partial, id },
+    };
+    set({ customStyles: next });
+    persistCustomStyles(next);
+  },
+
+  resetCustomStyles: () => {
+    set({ customStyles: DEFAULT_STYLES });
+    persistCustomStyles(DEFAULT_STYLES);
+  },
+
   setActiveRibbonTab: (tab) => set({ activeRibbonTab: tab, isFileMenuOpen: false }),
   setFileMenuOpen: (open) => set({ isFileMenuOpen: open }),
   setFindReplaceOpen: (open) => set({ isFindReplaceOpen: open }),
+  setMathModalOpen: (open, editing = null) =>
+    set({ isMathModalOpen: open, editingMathPos: editing }),
+  setSymbolModalOpen: (open) => set({ isSymbolModalOpen: open }),
+  setChartModalOpen: (open, editingPos = null) =>
+    set({ isChartModalOpen: open, editingChartPos: editingPos }),
+  setStyleModalOpen: (open) => set({ isStyleModalOpen: open }),
 
   showToast: (type, text) => {
     const id = Date.now();

@@ -5,9 +5,13 @@ import {
   AlignJustify,
   AlignLeft,
   AlignRight,
+  ArrowRight,
+  BarChart3,
   Bold,
+  BookOpen,
   CheckSquare,
   ChevronDown,
+  Circle,
   Columns,
   Eraser,
   Eye,
@@ -22,21 +26,29 @@ import {
   Link2,
   List,
   ListOrdered,
+  ListTree,
   Maximize2,
+  Merge,
   Minus,
   Moon,
+  PaintBucket,
   Palette,
   Redo2,
   Rows,
   Ruler as RulerIcon,
   Search,
   SeparatorHorizontal,
+  Sigma,
+  Sparkles,
+  SplitSquareHorizontal,
+  Square,
   Strikethrough,
   Subscript,
   Sun,
   Superscript,
   Table as TableIcon,
   Trash2,
+  Type,
   Underline,
   Undo2,
   Unlink,
@@ -48,6 +60,9 @@ import {
   LINE_HEIGHTS,
   MARGIN_PRESETS,
   PAPER_DIMENSIONS,
+  TABLE_THEMES,
+  resolvePageMargins,
+  type CustomStyleId,
   type PageMarginPreset,
   type PageOrientation,
   type PageSize,
@@ -74,6 +89,16 @@ const TEXT_COLORS = [
   '#db2777',
 ];
 
+const CELL_COLORS = [
+  '#ffffff',
+  '#f1f5f9',
+  '#dbeafe',
+  '#dcfce7',
+  '#fef9c3',
+  '#fee2e2',
+  '#ede9fe',
+];
+
 const HIGHLIGHT_COLORS = [
   { label: 'Kuning', value: '#fef08a' },
   { label: 'Hijau', value: '#bbf7d0' },
@@ -95,8 +120,13 @@ export function Ribbon({ editor, pageCount }: RibbonProps) {
   const setActiveRibbonTab = useDocStore((s) => s.setActiveRibbonTab);
   const setFileMenuOpen = useDocStore((s) => s.setFileMenuOpen);
   const setFindReplaceOpen = useDocStore((s) => s.setFindReplaceOpen);
+  const setMathModalOpen = useDocStore((s) => s.setMathModalOpen);
+  const setSymbolModalOpen = useDocStore((s) => s.setSymbolModalOpen);
+  const setChartModalOpen = useDocStore((s) => s.setChartModalOpen);
+  const setStyleModalOpen = useDocStore((s) => s.setStyleModalOpen);
   const activeDocId = useDocStore((s) => s.activeDocId);
   const documents = useDocStore((s) => s.documents);
+  const customStyles = useDocStore((s) => s.customStyles);
   const updatePageSetup = useDocStore((s) => s.updatePageSetup);
   const updateHeaderFooter = useDocStore((s) => s.updateHeaderFooter);
   const settings = useDocStore((s) => s.settings);
@@ -106,7 +136,16 @@ export function Ribbon({ editor, pageCount }: RibbonProps) {
   const activeDoc = documents.find((d) => d.id === activeDocId) ?? null;
 
   const [openPopover, setOpenPopover] = useState<
-    'color' | 'highlight' | 'lineHeight' | 'table' | 'link' | null
+    | 'color'
+    | 'highlight'
+    | 'lineHeight'
+    | 'table'
+    | 'tableStyle'
+    | 'cellBg'
+    | 'tableBorder'
+    | 'link'
+    | 'shapes'
+    | null
   >(null);
   const [tableHover, setTableHover] = useState<{ rows: number; cols: number }>({
     rows: 3,
@@ -124,22 +163,48 @@ export function Ribbon({ editor, pageCount }: RibbonProps) {
   const activeTextColor =
     (editor?.getAttributes('textStyle').color as string | undefined) || '#111827';
 
-  const currentHeadingValue = editor?.isActive('heading', { level: 1 })
-    ? '1'
-    : editor?.isActive('heading', { level: 2 })
-      ? '2'
-      : editor?.isActive('heading', { level: 3 })
-        ? '3'
-        : '0';
-
-  const handleHeadingChange = (val: string) => {
+  const applyQuickStyle = (styleId: CustomStyleId) => {
     if (!editor) return;
-    if (val === '0') {
-      editor.chain().focus().setParagraph().run();
-    } else {
-      const level = Number(val) as 1 | 2 | 3;
-      editor.chain().focus().setHeading({ level }).run();
+    const def = customStyles[styleId];
+    const chain = editor.chain().focus();
+
+    if (styleId === 'normal') {
+      chain.setParagraph().unsetAllMarks().run();
+      return;
     }
+    if (styleId === 'heading1') {
+      chain.setHeading({ level: 1 }).run();
+      return;
+    }
+    if (styleId === 'heading2') {
+      chain.setHeading({ level: 2 }).run();
+      return;
+    }
+    if (styleId === 'heading3') {
+      chain.setHeading({ level: 3 }).run();
+      return;
+    }
+    if (styleId === 'quote') {
+      chain.toggleBlockquote().run();
+      return;
+    }
+    if (styleId === 'code') {
+      chain.toggleCodeBlock().run();
+      return;
+    }
+
+    // Judul / Subjudul apply rich marks directly onto paragraph
+    chain
+      .setParagraph()
+      .setFontFamily(def.fontFamily)
+      .setFontSize(def.fontSize)
+      .setColor(def.color)
+      .setParagraphLineHeight(def.lineHeight);
+    if (def.bold) chain.setBold();
+    else chain.unsetBold();
+    if (def.italic) chain.setItalic();
+    else chain.unsetItalic();
+    chain.run();
   };
 
   const handleImageUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -151,7 +216,6 @@ export function Ribbon({ editor, pageCount }: RibbonProps) {
       showToast('error', 'Berkas yang dipilih bukan gambar yang valid.');
       return;
     }
-
     if (file.size > 5 * 1024 * 1024) {
       showToast('error', 'Ukuran gambar melebihi batas 5 MB untuk penyimpanan lokal.');
       return;
@@ -209,14 +273,11 @@ export function Ribbon({ editor, pageCount }: RibbonProps) {
     setOpenPopover(null);
   };
 
-  // Document statistics for Tinjau tab
   const plainText = editor?.getText() || '';
   const wordCount = activeDoc?.wordCount ?? 0;
   const charWithSpaces = plainText.length;
   const charWithoutSpaces = plainText.replace(/\s+/g, '').length;
-  const paragraphCount = editor
-    ? editor.state.doc.content.childCount
-    : 0;
+  const paragraphCount = editor ? editor.state.doc.content.childCount : 0;
   const readingMinutes = Math.max(1, Math.ceil(wordCount / 200));
 
   const btnClass = (active = false) =>
@@ -232,6 +293,8 @@ export function Ribbon({ editor, pageCount }: RibbonProps) {
         ? 'bg-blue-100 text-blue-800 dark:bg-blue-900/60 dark:text-blue-200'
         : 'text-slate-700 dark:text-slate-200 hover:bg-slate-200/70 dark:hover:bg-slate-800'
     } disabled:opacity-40 disabled:pointer-events-none`;
+
+  const currentMargins = activeDoc ? resolvePageMargins(activeDoc.pageSetup) : null;
 
   return (
     <div className="no-print bg-white dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 select-none shrink-0 relative z-20">
@@ -278,7 +341,7 @@ export function Ribbon({ editor, pageCount }: RibbonProps) {
         {/* TAB: BERANDA */}
         {activeRibbonTab === 'beranda' && (
           <>
-            {/* Group: Riwayat */}
+            {/* Riwayat */}
             <div className="flex flex-col items-center gap-1 pr-3 border-r border-slate-200 dark:border-slate-800 shrink-0">
               <div className="flex items-center gap-0.5">
                 <button
@@ -303,23 +366,7 @@ export function Ribbon({ editor, pageCount }: RibbonProps) {
               <span className="text-[10px] text-slate-400 dark:text-slate-500">Riwayat</span>
             </div>
 
-            {/* Group: Gaya */}
-            <div className="flex flex-col items-center gap-1 pr-3 border-r border-slate-200 dark:border-slate-800 shrink-0">
-              <select
-                value={currentHeadingValue}
-                onChange={(e) => handleHeadingChange(e.target.value)}
-                aria-label="Gaya paragraf"
-                className="h-7 px-2 text-xs rounded border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-slate-800 dark:text-slate-200 focus:outline-none focus:border-blue-600 cursor-pointer"
-              >
-                <option value="0">Normal</option>
-                <option value="1">Judul 1 (Ctrl+Alt+1)</option>
-                <option value="2">Judul 2 (Ctrl+Alt+2)</option>
-                <option value="3">Judul 3 (Ctrl+Alt+3)</option>
-              </select>
-              <span className="text-[10px] text-slate-400 dark:text-slate-500">Gaya</span>
-            </div>
-
-            {/* Group: Huruf */}
+            {/* Huruf */}
             <div className="flex flex-col items-center gap-1 pr-3 border-r border-slate-200 dark:border-slate-800 shrink-0">
               <div className="flex items-center gap-1">
                 <select
@@ -328,7 +375,7 @@ export function Ribbon({ editor, pageCount }: RibbonProps) {
                     editor?.chain().focus().setFontFamily(e.target.value).run()
                   }
                   aria-label="Jenis huruf"
-                  className="h-7 w-36 px-2 text-xs rounded border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-slate-800 dark:text-slate-200 focus:outline-none focus:border-blue-600 cursor-pointer"
+                  className="h-7 w-32 px-2 text-xs rounded border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-slate-800 dark:text-slate-200 focus:outline-none focus:border-blue-600 cursor-pointer"
                 >
                   {FONT_FAMILIES.map((f) => (
                     <option key={f.label} value={f.value}>
@@ -343,7 +390,7 @@ export function Ribbon({ editor, pageCount }: RibbonProps) {
                     editor?.chain().focus().setFontSize(e.target.value).run()
                   }
                   aria-label="Ukuran huruf"
-                  className="h-7 w-16 px-1.5 text-xs tabular-nums rounded border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-slate-800 dark:text-slate-200 focus:outline-none focus:border-blue-600 cursor-pointer"
+                  className="h-7 w-14 px-1.5 text-xs tabular-nums rounded border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-slate-800 dark:text-slate-200 focus:outline-none focus:border-blue-600 cursor-pointer"
                 >
                   {FONT_SIZES.map((sz) => (
                     <option key={sz} value={sz}>
@@ -532,8 +579,8 @@ export function Ribbon({ editor, pageCount }: RibbonProps) {
               <span className="text-[10px] text-slate-400 dark:text-slate-500">Huruf</span>
             </div>
 
-            {/* Group: Paragraf */}
-            <div className="flex flex-col items-center gap-1 shrink-0">
+            {/* Paragraf */}
+            <div className="flex flex-col items-center gap-1 pr-3 border-r border-slate-200 dark:border-slate-800 shrink-0">
               <div className="flex items-center gap-0.5">
                 <button
                   type="button"
@@ -614,7 +661,6 @@ export function Ribbon({ editor, pageCount }: RibbonProps) {
                   <IndentIncrease className="w-3.5 h-3.5" />
                 </button>
 
-                {/* Line Height */}
                 <div className="relative ml-0.5">
                   <button
                     type="button"
@@ -648,13 +694,57 @@ export function Ribbon({ editor, pageCount }: RibbonProps) {
               </div>
               <span className="text-[10px] text-slate-400 dark:text-slate-500">Paragraf</span>
             </div>
+
+            {/* Style Gallery */}
+            <div className="flex flex-col items-center gap-1 shrink-0">
+              <div className="flex items-center gap-1">
+                {(
+                  [
+                    { id: 'normal', active: editor?.isActive('paragraph') && !editor?.isActive('blockquote') },
+                    { id: 'title', active: false },
+                    { id: 'subtitle', active: false },
+                    { id: 'heading1', active: editor?.isActive('heading', { level: 1 }) },
+                    { id: 'heading2', active: editor?.isActive('heading', { level: 2 }) },
+                    { id: 'heading3', active: editor?.isActive('heading', { level: 3 }) },
+                    { id: 'quote', active: editor?.isActive('blockquote') },
+                    { id: 'code', active: editor?.isActive('codeBlock') },
+                  ] as { id: CustomStyleId; active?: boolean }[]
+                ).map((item) => {
+                  const styleDef = customStyles[item.id];
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => applyQuickStyle(item.id)}
+                      className={`h-7 px-2 rounded border text-[11px] whitespace-nowrap cursor-pointer transition-colors ${
+                        item.active
+                          ? 'bg-blue-50 dark:bg-blue-950/60 border-blue-500 text-blue-800 dark:text-blue-200 font-semibold'
+                          : 'bg-slate-50 dark:bg-slate-900 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:border-blue-400'
+                      }`}
+                    >
+                      {styleDef.label}
+                    </button>
+                  );
+                })}
+                <button
+                  type="button"
+                  onClick={() => setStyleModalOpen(true)}
+                  title="Ubah & Simpan Gaya Kustom"
+                  className={btnClass()}
+                >
+                  <Palette className="w-3.5 h-3.5" />
+                  <span>Ubah Gaya</span>
+                </button>
+              </div>
+              <span className="text-[10px] text-slate-400 dark:text-slate-500">Galeri Gaya</span>
+            </div>
           </>
         )}
 
         {/* TAB: SISIPKAN */}
         {activeRibbonTab === 'sisipkan' && (
           <>
-            {/* Group: Tabel */}
+            {/* Tabel & Alat Tabel Lanjutan */}
             <div className="flex flex-col items-center gap-1 pr-3 border-r border-slate-200 dark:border-slate-800 shrink-0">
               <div className="flex items-center gap-1">
                 <div className="relative">
@@ -666,7 +756,7 @@ export function Ribbon({ editor, pageCount }: RibbonProps) {
                     className={btnClass(openPopover === 'table')}
                   >
                     <TableIcon className="w-3.5 h-3.5" />
-                    <span>Sisipkan Tabel</span>
+                    <span>Tabel</span>
                     <ChevronDown className="w-3 h-3 opacity-60" />
                   </button>
                   {openPopover === 'table' && (
@@ -714,54 +804,190 @@ export function Ribbon({ editor, pageCount }: RibbonProps) {
                       type="button"
                       onClick={() => editor.chain().focus().addRowAfter().run()}
                       title="Tambah Baris di Bawah"
-                      className={btnClass()}
+                      className={iconBtnClass()}
                     >
                       <Rows className="w-3.5 h-3.5" />
-                      <span>+ Baris</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => editor.chain().focus().deleteRow().run()}
-                      title="Hapus Baris"
-                      className={btnClass()}
-                    >
-                      <Minus className="w-3.5 h-3.5" />
-                      <span>Baris</span>
                     </button>
                     <button
                       type="button"
                       onClick={() => editor.chain().focus().addColumnAfter().run()}
                       title="Tambah Kolom di Kanan"
-                      className={btnClass()}
+                      className={iconBtnClass()}
                     >
                       <Columns className="w-3.5 h-3.5" />
-                      <span>+ Kolom</span>
                     </button>
                     <button
                       type="button"
-                      onClick={() => editor.chain().focus().deleteColumn().run()}
-                      title="Hapus Kolom"
+                      onClick={() => editor.chain().focus().mergeCells().run()}
+                      disabled={!editor.can().mergeCells()}
+                      title="Gabung Sel (Merge Cells)"
                       className={btnClass()}
                     >
-                      <Minus className="w-3.5 h-3.5" />
-                      <span>Kolom</span>
+                      <Merge className="w-3.5 h-3.5" />
+                      <span>Gabung</span>
                     </button>
                     <button
                       type="button"
-                      onClick={() => editor.chain().focus().deleteTable().run()}
-                      title="Hapus Seluruh Tabel"
-                      className="h-7 px-2 rounded flex items-center gap-1 text-xs text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/50 cursor-pointer"
+                      onClick={() => editor.chain().focus().splitCell().run()}
+                      disabled={!editor.can().splitCell()}
+                      title="Pisah Sel (Split Cell)"
+                      className={btnClass()}
                     >
-                      <Trash2 className="w-3.5 h-3.5" />
-                      <span>Hapus Tabel</span>
+                      <SplitSquareHorizontal className="w-3.5 h-3.5" />
+                      <span>Pisah</span>
                     </button>
+
+                    {/* Cell Background */}
+                    <div className="relative">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setOpenPopover(openPopover === 'cellBg' ? null : 'cellBg')
+                        }
+                        title="Warna Latar Sel"
+                        className={iconBtnClass(openPopover === 'cellBg')}
+                      >
+                        <PaintBucket className="w-3.5 h-3.5" />
+                      </button>
+                      {openPopover === 'cellBg' && (
+                        <div className="fixed mt-1.5 z-50 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-md shadow-lg p-2.5 w-44">
+                          <div className="text-[11px] font-medium mb-2">Warna Latar Sel</div>
+                          <div className="flex flex-wrap gap-1.5 mb-2">
+                            {CELL_COLORS.map((c) => (
+                              <button
+                                key={c}
+                                type="button"
+                                onClick={() => {
+                                  editor.chain().focus().setCellBackground(c).run();
+                                  setOpenPopover(null);
+                                }}
+                                className="w-6 h-6 rounded border border-slate-300 cursor-pointer"
+                                style={{ backgroundColor: c }}
+                              />
+                            ))}
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              editor.chain().focus().setCellBackground(null).run();
+                              setOpenPopover(null);
+                            }}
+                            className="text-[11px] text-blue-600 hover:underline cursor-pointer"
+                          >
+                            Tanpa warna
+                          </button>
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Table Theme Gallery & Borders */}
+                    <div className="relative">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setOpenPopover(openPopover === 'tableStyle' ? null : 'tableStyle')
+                        }
+                        className={btnClass(openPopover === 'tableStyle')}
+                      >
+                        <span>Gaya Tabel</span>
+                        <ChevronDown className="w-3 h-3 opacity-60" />
+                      </button>
+                      {openPopover === 'tableStyle' && (
+                        <div className="fixed mt-1.5 z-50 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-md shadow-lg p-2.5 w-52 space-y-2">
+                          <div className="text-[11px] font-semibold">Galeri Gaya Tabel</div>
+                          <div className="space-y-1">
+                            {TABLE_THEMES.map((t) => (
+                              <button
+                                key={t.id}
+                                type="button"
+                                onClick={() => {
+                                  editor.chain().focus().setTableTheme(t.id).run();
+                                  setOpenPopover(null);
+                                }}
+                                className="w-full flex items-center gap-2 px-2 py-1.5 rounded text-xs hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                              >
+                                <span
+                                  className="w-4 h-4 rounded-xs border"
+                                  style={{ backgroundColor: t.headerBg, borderColor: t.border }}
+                                />
+                                <span>{t.label}</span>
+                              </button>
+                            ))}
+                          </div>
+                          <div className="pt-2 border-t border-slate-200 dark:border-slate-800">
+                            <div className="text-[11px] font-semibold mb-1">Perataan Vertikal Sel</div>
+                            <div className="flex gap-1">
+                              {(['top', 'middle', 'bottom'] as const).map((va) => (
+                                <button
+                                  key={va}
+                                  type="button"
+                                  onClick={() => {
+                                    editor.chain().focus().setCellVerticalAlign(va).run();
+                                    setOpenPopover(null);
+                                  }}
+                                  className="flex-1 px-1.5 py-1 text-[11px] rounded border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                                >
+                                  {va === 'top' ? 'Atas' : va === 'middle' ? 'Tengah' : 'Bawah'}
+                                </button>
+                              ))}
+                            </div>
+                          </div>
+                          <div className="pt-2 border-t border-slate-200 dark:border-slate-800">
+                            <div className="text-[11px] font-semibold mb-1">Jenis Garis Tabel</div>
+                            <div className="flex gap-1">
+                              {(['solid', 'dashed', 'dotted', 'none'] as const).map((bs) => (
+                                <button
+                                  key={bs}
+                                  type="button"
+                                  onClick={() => {
+                                    editor.chain().focus().setTableBorders({ borderStyle: bs }).run();
+                                    setOpenPopover(null);
+                                  }}
+                                  className="flex-1 px-1 py-1 text-[10px] rounded border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                                >
+                                  {bs === 'solid'
+                                    ? 'Penuh'
+                                    : bs === 'dashed'
+                                      ? 'Putus'
+                                      : bs === 'dotted'
+                                        ? 'Titik'
+                                        : 'Tanpa'}
+                                </button>
+                              ))}
+                            </div>
+                          </div>
+                          <div className="pt-2 border-t border-slate-200 dark:border-slate-800 flex items-center justify-between">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                editor.chain().focus().toggleHeaderRow().run();
+                                setOpenPopover(null);
+                              }}
+                              className="text-[11px] text-blue-700 dark:text-blue-400 hover:underline cursor-pointer"
+                            >
+                              Baris Header Berulang
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                editor.chain().focus().deleteTable().run();
+                                setOpenPopover(null);
+                              }}
+                              className="text-[11px] text-red-600 hover:underline cursor-pointer"
+                            >
+                              Hapus Tabel
+                            </button>
+                          </div>
+                        </div>
+                      )}
+                    </div>
                   </>
                 )}
               </div>
               <span className="text-[10px] text-slate-400 dark:text-slate-500">Tabel</span>
             </div>
 
-            {/* Group: Media & Tautan */}
+            {/* Media, Bentuk & Grafik */}
             <div className="flex flex-col items-center gap-1 pr-3 border-r border-slate-200 dark:border-slate-800 shrink-0">
               <div className="flex items-center gap-1">
                 <input
@@ -780,6 +1006,89 @@ export function Ribbon({ editor, pageCount }: RibbonProps) {
                   <span>Gambar</span>
                 </button>
 
+                {/* Shapes & Text Box */}
+                <div className="relative">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setOpenPopover(openPopover === 'shapes' ? null : 'shapes')
+                    }
+                    className={btnClass(openPopover === 'shapes')}
+                  >
+                    <Square className="w-3.5 h-3.5" />
+                    <span>Bentuk</span>
+                    <ChevronDown className="w-3 h-3 opacity-60" />
+                  </button>
+                  {openPopover === 'shapes' && (
+                    <div className="fixed mt-1.5 z-50 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-md shadow-lg py-1 w-44">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          editor?.chain().focus().insertShape('rect').run();
+                          setOpenPopover(null);
+                        }}
+                        className="w-full px-3 py-1.5 text-left text-xs flex items-center gap-2 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                      >
+                        <Square className="w-3.5 h-3.5" />
+                        <span>Persegi</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          editor?.chain().focus().insertShape('circle').run();
+                          setOpenPopover(null);
+                        }}
+                        className="w-full px-3 py-1.5 text-left text-xs flex items-center gap-2 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                      >
+                        <Circle className="w-3.5 h-3.5" />
+                        <span>Lingkaran</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          editor?.chain().focus().insertShape('arrow').run();
+                          setOpenPopover(null);
+                        }}
+                        className="w-full px-3 py-1.5 text-left text-xs flex items-center gap-2 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                      >
+                        <ArrowRight className="w-3.5 h-3.5" />
+                        <span>Panah</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          editor?.chain().focus().insertShape('line').run();
+                          setOpenPopover(null);
+                        }}
+                        className="w-full px-3 py-1.5 text-left text-xs flex items-center gap-2 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                      >
+                        <Minus className="w-3.5 h-3.5" />
+                        <span>Garis</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          editor?.chain().focus().insertShape('textbox').run();
+                          setOpenPopover(null);
+                        }}
+                        className="w-full px-3 py-1.5 text-left text-xs flex items-center gap-2 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                      >
+                        <Type className="w-3.5 h-3.5" />
+                        <span>Kotak Teks</span>
+                      </button>
+                    </div>
+                  )}
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => setChartModalOpen(true, null)}
+                  className={btnClass()}
+                >
+                  <BarChart3 className="w-3.5 h-3.5" />
+                  <span>Grafik</span>
+                </button>
+
                 <div className="relative">
                   <button
                     type="button"
@@ -789,7 +1098,6 @@ export function Ribbon({ editor, pageCount }: RibbonProps) {
                     <Link2 className="w-3.5 h-3.5" />
                     <span>Tautan</span>
                   </button>
-
                   {openPopover === 'link' && (
                     <form
                       onSubmit={applyLink}
@@ -844,11 +1152,69 @@ export function Ribbon({ editor, pageCount }: RibbonProps) {
                 )}
               </div>
               <span className="text-[10px] text-slate-400 dark:text-slate-500">
-                Media &amp; Tautan
+                Ilustrasi &amp; Tautan
               </span>
             </div>
 
-            {/* Group: Pemisah & Nomor Halaman */}
+            {/* Referensi, Matematika & Simbol */}
+            <div className="flex flex-col items-center gap-1 pr-3 border-r border-slate-200 dark:border-slate-800 shrink-0">
+              <div className="flex items-center gap-1">
+                <button
+                  type="button"
+                  onClick={() => editor?.chain().focus().insertToc().run()}
+                  className={btnClass()}
+                  title="Sisipkan Daftar Isi Otomatis dari Heading 1–3"
+                >
+                  <ListTree className="w-3.5 h-3.5" />
+                  <span>Daftar Isi</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    editor?.chain().focus().insertFootnote('Sumber / keterangan catatan kaki.').run()
+                  }
+                  className={btnClass()}
+                  title="Sisipkan Catatan Kaki (Footnote)"
+                >
+                  <BookOpen className="w-3.5 h-3.5" />
+                  <span>Footnote</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    editor?.chain().focus().insertEndnote('Referensi catatan akhir.').run()
+                  }
+                  className={btnClass()}
+                  title="Sisipkan Catatan Akhir (Endnote)"
+                >
+                  <BookOpen className="w-3.5 h-3.5" />
+                  <span>Endnote</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setMathModalOpen(true, null)}
+                  className={btnClass()}
+                  title="Sisipkan Persamaan Matematika (KaTeX)"
+                >
+                  <Sigma className="w-3.5 h-3.5" />
+                  <span>Rumus</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSymbolModalOpen(true)}
+                  className={btnClass()}
+                  title="Sisipkan Simbol & Karakter Khusus"
+                >
+                  <Sparkles className="w-3.5 h-3.5" />
+                  <span>Simbol</span>
+                </button>
+              </div>
+              <span className="text-[10px] text-slate-400 dark:text-slate-500">
+                Referensi &amp; Simbol
+              </span>
+            </div>
+
+            {/* Halaman */}
             <div className="flex flex-col items-center gap-1 shrink-0">
               <div className="flex items-center gap-1">
                 <button
@@ -857,7 +1223,7 @@ export function Ribbon({ editor, pageCount }: RibbonProps) {
                   className={btnClass()}
                 >
                   <Minus className="w-3.5 h-3.5" />
-                  <span>Garis Horizontal</span>
+                  <span>Garis</span>
                 </button>
                 <button
                   type="button"
@@ -876,22 +1242,32 @@ export function Ribbon({ editor, pageCount }: RibbonProps) {
                       activeDoc.headerFooter.enabled && activeDoc.headerFooter.showPageNumbers
                     );
                     void updateHeaderFooter(activeDoc.id, {
-                      enabled: nextEnabled || Boolean(activeDoc.headerFooter.headerText || activeDoc.headerFooter.footerText),
+                      enabled:
+                        nextEnabled ||
+                        Boolean(
+                          activeDoc.headerFooter.headerText || activeDoc.headerFooter.footerText,
+                        ),
                       showPageNumbers: nextEnabled,
+                      footerText:
+                        nextEnabled && !activeDoc.headerFooter.footerText
+                          ? 'Halaman {PAGE} dari {TOTAL}'
+                          : activeDoc.headerFooter.footerText,
                     });
                     showToast(
                       'info',
                       nextEnabled
-                        ? 'Nomor halaman otomatis diaktifkan pada footer.'
+                        ? 'Nomor halaman {PAGE}/{TOTAL} diaktifkan pada footer.'
                         : 'Nomor halaman dinonaktifkan.',
                     );
                   }}
                   className={btnClass(
-                    Boolean(activeDoc?.headerFooter.enabled && activeDoc?.headerFooter.showPageNumbers),
+                    Boolean(
+                      activeDoc?.headerFooter.enabled && activeDoc?.headerFooter.showPageNumbers,
+                    ),
                   )}
                 >
                   <Hash className="w-3.5 h-3.5" />
-                  <span>Nomor Halaman</span>
+                  <span>No. Halaman</span>
                 </button>
               </div>
               <span className="text-[10px] text-slate-400 dark:text-slate-500">Halaman</span>
@@ -902,7 +1278,6 @@ export function Ribbon({ editor, pageCount }: RibbonProps) {
         {/* TAB: TATA LETAK */}
         {activeRibbonTab === 'tata_letak' && activeDoc && (
           <>
-            {/* Ukuran Kertas */}
             <div className="flex flex-col items-center gap-1 pr-3 border-r border-slate-200 dark:border-slate-800 shrink-0">
               <div className="flex items-center gap-1">
                 {(['A4', 'Letter', 'Legal'] as PageSize[]).map((sz) => (
@@ -923,7 +1298,6 @@ export function Ribbon({ editor, pageCount }: RibbonProps) {
               </span>
             </div>
 
-            {/* Orientasi */}
             <div className="flex flex-col items-center gap-1 pr-3 border-r border-slate-200 dark:border-slate-800 shrink-0">
               <div className="flex items-center gap-1">
                 {(
@@ -944,30 +1318,34 @@ export function Ribbon({ editor, pageCount }: RibbonProps) {
                   </button>
                 ))}
               </div>
-              <span className="text-[10px] text-slate-400 dark:text-slate-500">
-                Orientasi
-              </span>
+              <span className="text-[10px] text-slate-400 dark:text-slate-500">Orientasi</span>
             </div>
 
-            {/* Margin */}
             <div className="flex flex-col items-center gap-1 pr-3 border-r border-slate-200 dark:border-slate-800 shrink-0">
               <div className="flex items-center gap-1">
-                {(['normal', 'narrow', 'wide'] as PageMarginPreset[]).map((m) => (
-                  <button
-                    key={m}
-                    type="button"
-                    onClick={() => void updatePageSetup(activeDoc.id, { margins: m })}
-                    title={MARGIN_PRESETS[m].description}
-                    className={btnClass(activeDoc.pageSetup.margins === m)}
-                  >
-                    <span>{MARGIN_PRESETS[m].label}</span>
-                  </button>
-                ))}
+                {(['normal', 'narrow', 'wide'] as Exclude<PageMarginPreset, 'custom'>[]).map(
+                  (m) => (
+                    <button
+                      key={m}
+                      type="button"
+                      onClick={() => void updatePageSetup(activeDoc.id, { margins: m })}
+                      title={MARGIN_PRESETS[m].description}
+                      className={btnClass(activeDoc.pageSetup.margins === m)}
+                    >
+                      <span>{MARGIN_PRESETS[m].label}</span>
+                    </button>
+                  ),
+                )}
+                {activeDoc.pageSetup.margins === 'custom' && currentMargins && (
+                  <span className="text-[11px] text-blue-700 dark:text-blue-400 px-1.5 tabular-nums">
+                    Kustom ({(currentMargins.leftMm / 10).toFixed(1)} /{' '}
+                    {(currentMargins.rightMm / 10).toFixed(1)} cm)
+                  </span>
+                )}
               </div>
               <span className="text-[10px] text-slate-400 dark:text-slate-500">Margin</span>
             </div>
 
-            {/* Header & Footer */}
             <div className="flex flex-col items-start gap-1 shrink-0">
               <div className="flex items-center gap-2">
                 <label className="flex items-center gap-1.5 text-xs text-slate-700 dark:text-slate-200 cursor-pointer whitespace-nowrap">
@@ -986,6 +1364,19 @@ export function Ribbon({ editor, pageCount }: RibbonProps) {
 
                 {activeDoc.headerFooter.enabled && (
                   <>
+                    <label className="flex items-center gap-1 text-xs text-slate-700 dark:text-slate-200 cursor-pointer whitespace-nowrap">
+                      <input
+                        type="checkbox"
+                        checked={activeDoc.headerFooter.differentFirstPage}
+                        onChange={(e) =>
+                          void updateHeaderFooter(activeDoc.id, {
+                            differentFirstPage: e.target.checked,
+                          })
+                        }
+                        className="accent-blue-700 rounded cursor-pointer"
+                      />
+                      <span>Hal. 1 Berbeda</span>
+                    </label>
                     <input
                       type="text"
                       value={activeDoc.headerFooter.headerText}
@@ -994,7 +1385,7 @@ export function Ribbon({ editor, pageCount }: RibbonProps) {
                           headerText: e.target.value,
                         })
                       }
-                      placeholder="Teks header..."
+                      placeholder="Header ({PAGE}, {TOTAL})..."
                       className="h-7 w-36 px-2 text-xs rounded border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-slate-800 dark:text-slate-200 focus:outline-none focus:border-blue-600"
                     />
                     <input
@@ -1005,27 +1396,14 @@ export function Ribbon({ editor, pageCount }: RibbonProps) {
                           footerText: e.target.value,
                         })
                       }
-                      placeholder="Teks footer..."
+                      placeholder="Footer ({PAGE}, {TOTAL})..."
                       className="h-7 w-36 px-2 text-xs rounded border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-slate-800 dark:text-slate-200 focus:outline-none focus:border-blue-600"
                     />
-                    <label className="flex items-center gap-1 text-xs text-slate-700 dark:text-slate-200 cursor-pointer whitespace-nowrap">
-                      <input
-                        type="checkbox"
-                        checked={activeDoc.headerFooter.showPageNumbers}
-                        onChange={(e) =>
-                          void updateHeaderFooter(activeDoc.id, {
-                            showPageNumbers: e.target.checked,
-                          })
-                        }
-                        className="accent-blue-700 rounded cursor-pointer"
-                      />
-                      <span>No. Halaman</span>
-                    </label>
                   </>
                 )}
               </div>
               <span className="text-[10px] text-slate-400 dark:text-slate-500">
-                Header &amp; Footer
+                Header &amp; Footer (Klik ganda di halaman untuk edit langsung)
               </span>
             </div>
           </>
@@ -1045,9 +1423,7 @@ export function Ribbon({ editor, pageCount }: RibbonProps) {
                   <span>Cari &amp; Ganti (Ctrl+F)</span>
                 </button>
               </div>
-              <span className="text-[10px] text-slate-400 dark:text-slate-500">
-                Pencarian
-              </span>
+              <span className="text-[10px] text-slate-400 dark:text-slate-500">Pencarian</span>
             </div>
 
             <div className="flex flex-col items-start gap-1 shrink-0">
@@ -1072,9 +1448,7 @@ export function Ribbon({ editor, pageCount }: RibbonProps) {
                   <strong className="font-semibold">{pageCount}</strong> Halaman
                 </span>
                 <span aria-hidden="true" className="text-slate-300 dark:text-slate-700">·</span>
-                <span className="tabular-nums">
-                  ~{readingMinutes} menit baca
-                </span>
+                <span className="tabular-nums">~{readingMinutes} menit baca</span>
               </div>
               <span className="text-[10px] text-slate-400 dark:text-slate-500">
                 Statistik Dokumen
@@ -1086,7 +1460,6 @@ export function Ribbon({ editor, pageCount }: RibbonProps) {
         {/* TAB: TAMPILAN */}
         {activeRibbonTab === 'tampilan' && (
           <>
-            {/* Zoom */}
             <div className="flex flex-col items-center gap-1 pr-3 border-r border-slate-200 dark:border-slate-800 shrink-0">
               <div className="flex items-center gap-1">
                 {[50, 75, 100, 125, 150, 200].map((z) => (
@@ -1103,7 +1476,6 @@ export function Ribbon({ editor, pageCount }: RibbonProps) {
               <span className="text-[10px] text-slate-400 dark:text-slate-500">Zoom</span>
             </div>
 
-            {/* Tampilkan */}
             <div className="flex flex-col items-center gap-1 pr-3 border-r border-slate-200 dark:border-slate-800 shrink-0">
               <div className="flex items-center gap-1">
                 <button
@@ -1163,15 +1535,12 @@ export function Ribbon({ editor, pageCount }: RibbonProps) {
                   <span>Cari Teks</span>
                 </button>
               </div>
-              <span className="text-[10px] text-slate-400 dark:text-slate-500">
-                Akses Cepat
-              </span>
+              <span className="text-[10px] text-slate-400 dark:text-slate-500">Akses Cepat</span>
             </div>
           </>
         )}
       </div>
 
-      {/* Unused icon references avoided; clean click-outside dismiss for popovers */}
       {openPopover && (
         <div
           className="fixed inset-0 z-40"
