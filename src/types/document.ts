@@ -2,8 +2,25 @@ export type PageSize = 'A4' | 'Letter' | 'Legal';
 export type PageOrientation = 'portrait' | 'landscape';
 export type PageMarginPreset = 'normal' | 'narrow' | 'wide' | 'custom';
 export type RibbonTab = 'beranda' | 'sisipkan' | 'tata_letak' | 'tinjau' | 'tampilan';
-export type TemplateId = 'kosong' | 'surat_resmi' | 'cv' | 'laporan';
+export type TemplateId =
+  | 'kosong'
+  | 'surat_resmi'
+  | 'cv'
+  | 'laporan'
+  | 'proposal'
+  | 'invoice'
+  | 'notulen';
+export type TemplateCategory =
+  | 'Semua'
+  | 'Surat'
+  | 'Laporan'
+  | 'CV'
+  | 'Proposal'
+  | 'Invoice'
+  | 'Notulen';
 export type SaveStatus = 'saved' | 'saving' | 'unsaved' | 'error';
+export type UILanguage = 'id' | 'en';
+export type RulerUnit = 'cm' | 'in';
 
 export type CustomStyleId =
   | 'normal'
@@ -76,11 +93,36 @@ export interface LokalDocument {
   updatedAt: number;
 }
 
+export interface DocumentTemplate {
+  id: string;
+  name: string;
+  category: Exclude<TemplateCategory, 'Semua'>;
+  description: string;
+  defaultTitle: string;
+  content: string;
+  isCustom?: boolean;
+  createdAt?: number;
+}
+
+export interface AutocorrectEntry {
+  shortcut: string;
+  expansion: string;
+}
+
 export interface EditorSettings {
   theme: 'light' | 'dark';
   zoom: number;
   showRuler: boolean;
   focusMode: boolean;
+  presentationMode: boolean;
+  typewriterMode: boolean;
+  language: UILanguage;
+  defaultFont: string;
+  autosaveIntervalSec: number;
+  rulerUnit: RulerUnit;
+  autocorrectEnabled: boolean;
+  smartQuotesEnabled: boolean;
+  markdownShortcutsEnabled: boolean;
 }
 
 export interface PaperDimensions {
@@ -149,11 +191,23 @@ export function resolvePageMargins(setup: PageSetup): {
   };
 }
 
+export const FONT_FAMILIES = [
+  { label: 'Inter (Bundel Lokal)', value: '"Inter", Calibri, system-ui, sans-serif' },
+  { label: 'Source Serif 4 (Bundel Lokal)', value: '"Source Serif 4", Georgia, serif' },
+  { label: 'JetBrains Mono (Bundel Lokal)', value: '"JetBrains Mono", "Courier New", monospace' },
+  { label: 'Calibri', value: 'Calibri, "Inter", system-ui, sans-serif' },
+  { label: 'Times New Roman', value: '"Times New Roman", "Source Serif 4", serif' },
+  { label: 'Arial', value: 'Arial, Helvetica, sans-serif' },
+  { label: 'Georgia', value: 'Georgia, "Source Serif 4", serif' },
+  { label: 'Verdana', value: 'Verdana, Geneva, sans-serif' },
+  { label: 'Courier New', value: '"Courier New", "JetBrains Mono", monospace' },
+];
+
 export const DEFAULT_STYLES: Record<CustomStyleId, StyleDefinition> = {
   normal: {
     id: 'normal',
     label: 'Normal',
-    fontFamily: 'Calibri, "Segoe UI", system-ui, sans-serif',
+    fontFamily: '"Inter", Calibri, system-ui, sans-serif',
     fontSize: '11pt',
     color: '#111827',
     bold: false,
@@ -163,7 +217,7 @@ export const DEFAULT_STYLES: Record<CustomStyleId, StyleDefinition> = {
   title: {
     id: 'title',
     label: 'Judul',
-    fontFamily: 'Calibri, "Segoe UI", system-ui, sans-serif',
+    fontFamily: '"Inter", Calibri, system-ui, sans-serif',
     fontSize: '26pt',
     color: '#0f172a',
     bold: true,
@@ -173,7 +227,7 @@ export const DEFAULT_STYLES: Record<CustomStyleId, StyleDefinition> = {
   subtitle: {
     id: 'subtitle',
     label: 'Subjudul',
-    fontFamily: 'Calibri, "Segoe UI", system-ui, sans-serif',
+    fontFamily: '"Inter", Calibri, system-ui, sans-serif',
     fontSize: '14pt',
     color: '#475569',
     bold: false,
@@ -183,7 +237,7 @@ export const DEFAULT_STYLES: Record<CustomStyleId, StyleDefinition> = {
   heading1: {
     id: 'heading1',
     label: 'Heading 1',
-    fontFamily: 'Calibri, "Segoe UI", system-ui, sans-serif',
+    fontFamily: '"Inter", Calibri, system-ui, sans-serif',
     fontSize: '20pt',
     color: '#1e3a8a',
     bold: true,
@@ -193,7 +247,7 @@ export const DEFAULT_STYLES: Record<CustomStyleId, StyleDefinition> = {
   heading2: {
     id: 'heading2',
     label: 'Heading 2',
-    fontFamily: 'Calibri, "Segoe UI", system-ui, sans-serif',
+    fontFamily: '"Inter", Calibri, system-ui, sans-serif',
     fontSize: '15pt',
     color: '#1d4ed8',
     bold: true,
@@ -203,7 +257,7 @@ export const DEFAULT_STYLES: Record<CustomStyleId, StyleDefinition> = {
   heading3: {
     id: 'heading3',
     label: 'Heading 3',
-    fontFamily: 'Calibri, "Segoe UI", system-ui, sans-serif',
+    fontFamily: '"Inter", Calibri, system-ui, sans-serif',
     fontSize: '12.5pt',
     color: '#334155',
     bold: true,
@@ -213,7 +267,7 @@ export const DEFAULT_STYLES: Record<CustomStyleId, StyleDefinition> = {
   quote: {
     id: 'quote',
     label: 'Kutipan',
-    fontFamily: 'Georgia, serif',
+    fontFamily: '"Source Serif 4", Georgia, serif',
     fontSize: '11pt',
     color: '#475569',
     bold: false,
@@ -223,7 +277,7 @@ export const DEFAULT_STYLES: Record<CustomStyleId, StyleDefinition> = {
   code: {
     id: 'code',
     label: 'Kode',
-    fontFamily: '"Courier New", Courier, monospace',
+    fontFamily: '"JetBrains Mono", "Courier New", monospace',
     fontSize: '10pt',
     color: '#0f172a',
     bold: false,
@@ -240,18 +294,6 @@ export const TABLE_THEMES: { id: TableThemeId; label: string; headerBg: string; 
   { id: 'dark_slate', label: 'Gelap Elegan', headerBg: '#0f172a', border: '#64748b' },
 ];
 
-export const FONT_FAMILIES = [
-  { label: 'Calibri (Default)', value: 'Calibri, "Segoe UI", system-ui, sans-serif' },
-  { label: 'Segoe UI', value: '"Segoe UI", system-ui, sans-serif' },
-  { label: 'Arial', value: 'Arial, Helvetica, sans-serif' },
-  { label: 'Times New Roman', value: '"Times New Roman", Times, serif' },
-  { label: 'Georgia', value: 'Georgia, serif' },
-  { label: 'Cambria', value: 'Cambria, Georgia, serif' },
-  { label: 'Verdana', value: 'Verdana, Geneva, sans-serif' },
-  { label: 'Tahoma', value: 'Tahoma, Geneva, sans-serif' },
-  { label: 'Courier New', value: '"Courier New", Courier, monospace' },
-];
-
 export const FONT_SIZES = [
   '8pt', '9pt', '10pt', '11pt', '12pt', '14pt', '16pt', '18pt', '20pt', '24pt', '26pt', '28pt', '36pt', '48pt', '72pt',
 ];
@@ -261,4 +303,21 @@ export const LINE_HEIGHTS = [
   { label: '1,15 (Standar)', value: '1.15' },
   { label: '1,5', value: '1.5' },
   { label: '2,0 (Ganda)', value: '2' },
+];
+
+export const DEFAULT_AUTOCORRECT_ENTRIES: AutocorrectEntry[] = [
+  { shortcut: 'tks', expansion: 'Terima kasih' },
+  { shortcut: 'yth', expansion: 'Yang Terhormat' },
+  { shortcut: 'ttd', expansion: 'Tertanda,' },
+  { shortcut: 'dkk', expansion: 'dan kawan-kawan' },
+  { shortcut: 'yg', expansion: 'yang' },
+  { shortcut: 'dgn', expansion: 'dengan' },
+  { shortcut: 'utk', expansion: 'untuk' },
+  { shortcut: 'tsb', expansion: 'tersebut' },
+  { shortcut: '(c)', expansion: '©' },
+  { shortcut: '(r)', expansion: '®' },
+  { shortcut: '(tm)', expansion: '™' },
+  { shortcut: '-->', expansion: '→' },
+  { shortcut: '<--', expansion: '←' },
+  { shortcut: '+-', expansion: '±' },
 ];

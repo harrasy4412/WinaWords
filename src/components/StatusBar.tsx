@@ -1,4 +1,5 @@
 import { Maximize2, Minimize2, ZoomIn, ZoomOut } from 'lucide-react';
+import { getUILabels } from '../lib/i18n';
 import { useDocStore } from '../store/useDocStore';
 
 interface StatusBarProps {
@@ -16,24 +17,31 @@ export function StatusBar({
 }: StatusBarProps) {
   const settings = useDocStore((s) => s.settings);
   const updateSettings = useDocStore((s) => s.updateSettings);
+  const setStatsModalOpen = useDocStore((s) => s.setStatsModalOpen);
+  const labels = getUILabels(settings.language);
 
   return (
     <footer className="no-print h-7 bg-slate-100 dark:bg-slate-900 border-t border-slate-200 dark:border-slate-800 px-3 flex items-center justify-between gap-4 text-[11px] text-slate-600 dark:text-slate-400 select-none shrink-0">
-      {/* Left: Document statistics (unboxed text with typographic separators) */}
+      {/* Left: Document statistics */}
       <div className="flex items-center gap-2.5 min-w-0 overflow-hidden">
         <span className="tabular-nums whitespace-nowrap">
-          Halaman {currentPage} dari {pageCount}
+          {labels.statusBar.pageOf(currentPage, pageCount)}
         </span>
         <span aria-hidden="true" className="text-slate-300 dark:text-slate-700">·</span>
-        <span className="tabular-nums whitespace-nowrap">
-          {wordCount.toLocaleString('id-ID')} kata
-        </span>
+        <button
+          type="button"
+          onClick={() => setStatsModalOpen(true)}
+          title="Buka Statistik Lanjutan"
+          className="tabular-nums whitespace-nowrap hover:text-blue-700 dark:hover:text-blue-400 cursor-pointer"
+        >
+          {labels.statusBar.words(wordCount)}
+        </button>
         <span aria-hidden="true" className="hidden sm:inline text-slate-300 dark:text-slate-700">·</span>
         <span className="hidden sm:inline tabular-nums whitespace-nowrap">
-          {charCount.toLocaleString('id-ID')} karakter
+          {labels.statusBar.chars(charCount)}
         </span>
         <span aria-hidden="true" className="hidden md:inline text-slate-300 dark:text-slate-700">·</span>
-        <span className="hidden md:inline whitespace-nowrap">Bahasa Indonesia</span>
+        <span className="hidden md:inline whitespace-nowrap">{labels.statusBar.languageName}</span>
       </div>
 
       {/* Right: Focus Mode + Zoom slider */}
@@ -41,7 +49,7 @@ export function StatusBar({
         <button
           type="button"
           onClick={() => updateSettings({ focusMode: !settings.focusMode })}
-          title={settings.focusMode ? 'Keluar dari Mode Fokus' : 'Mode Fokus'}
+          title={settings.focusMode ? labels.exitFocusMode : labels.focusMode}
           className="flex items-center gap-1 px-1.5 py-0.5 rounded hover:bg-slate-200 dark:hover:bg-slate-800 transition-colors whitespace-nowrap cursor-pointer"
         >
           {settings.focusMode ? (
@@ -49,7 +57,7 @@ export function StatusBar({
           ) : (
             <Maximize2 className="w-3 h-3" aria-hidden="true" />
           )}
-          <span className="hidden sm:inline">Fokus</span>
+          <span className="hidden sm:inline">{labels.statusBar.focus}</span>
         </button>
 
         <div className="flex items-center gap-1.5 pl-2 border-l border-slate-300 dark:border-slate-700">

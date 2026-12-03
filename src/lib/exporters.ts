@@ -4,6 +4,7 @@ import {
   Document,
   ExternalHyperlink,
   Footer,
+  FootnoteReferenceRun,
   Header,
   HeadingLevel,
   ImageRun,
@@ -17,6 +18,7 @@ import {
   TableRow,
   TextRun,
   UnderlineType,
+  VerticalAlign,
   WidthType,
   convertMillimetersToTwip,
 } from 'docx';
@@ -28,7 +30,7 @@ import {
   type LokalDocument,
 } from '../types/document';
 
-function safeFilename(title: string): string {
+export function safeFilename(title: string): string {
   const cleaned = title.trim().replace(/[\\/:*?"<>|]+/g, '_');
   return cleaned || 'Dokumen_LokalDoc';
 }
@@ -120,7 +122,7 @@ interface InlineStyleState {
 }
 
 interface NoteCollectState {
-  footnotes: { index: number; text: string }[];
+  footnotes: { id: number; text: string }[];
   endnotes: { index: number; text: string }[];
 }
 
@@ -128,8 +130,8 @@ function collectInlineRuns(
   node: Node,
   inherited: InlineStyleState = {},
   notesState?: NoteCollectState,
-): (TextRun | ExternalHyperlink)[] {
-  const runs: (TextRun | ExternalHyperlink)[] = [];
+): (TextRun | ExternalHyperlink | FootnoteReferenceRun)[] {
+  const runs: (TextRun | ExternalHyperlink | FootnoteReferenceRun)[] = [];
 
   if (node.nodeType === Node.TEXT_NODE) {
     const text = node.textContent ?? '';
@@ -173,9 +175,9 @@ function collectInlineRuns(
 
   if (el.getAttribute('data-type') === 'footnote-ref') {
     const noteText = el.getAttribute('data-note') || '';
-    const idx = (notesState?.footnotes.length ?? 0) + 1;
-    notesState?.footnotes.push({ index: idx, text: noteText });
-    runs.push(new TextRun({ text: `[${idx}]`, superScript: true, color: '1D4ED8' }));
+    const nextId = (notesState?.footnotes.length ?? 0) + 1;
+    notesState?.footnotes.push({ id: nextId, text: noteText });
+    runs.push(new FootnoteReferenceRun(nextId));
     return runs;
   }
 
@@ -201,7 +203,7 @@ function collectInlineRuns(
   if (tag === 's' || tag === 'del' || tag === 'strike') next.strike = true;
   if (tag === 'sub') next.subScript = true;
   if (tag === 'sup') next.superScript = true;
-  if (tag === 'code') next.font = 'Courier New';
+  if (tag === 'code') next.font = 'JetBrains Mono';
   if (tag === 'mark') {
     next.highlight = mapHighlightColor(el.style.backgroundColor || el.getAttribute('data-color') || 'yellow');
   }
@@ -313,7 +315,7 @@ async function convertElementsToDocxChildren(
       blocks.push(
         new Paragraph({
           heading: HeadingLevel.HEADING_2,
-          children: [new TextRun('Daftar Isi')],
+          children: [new TextRun({ text: 'Daftar Isi', bold: true })],
         }),
       );
       try {
@@ -462,16 +464,21 @@ async function convertElementsToDocxChildren(
       }
 
       const indentLevel = parseInt(el.getAttribute('data-indent') || '0', 10) || 0;
+      const firstLinePx = parseInt(el.getAttribute('data-first-indent') || '0', 10) || 0;
+      const hangingPx = parseInt(el.getAttribute('data-hanging-indent') || '0', 10) || 0;
       const lineHeightVal = el.style.lineHeight ? parseFloat(el.style.lineHeight) : undefined;
+
       blocks.push(
         new Paragraph({
           alignment: mapAlignment(el.style.textAlign),
           indent:
             tag === 'blockquote'
               ? { left: 480 }
-              : indentLevel > 0
-                ? { left: indentLevel * 360 }
-                : undefined,
+              : {
+                  left: indentLevel > 0 ? indentLevel * 360 : hangingPx > 0 ? hangingPx * 15 : undefined,
+                  firstLine: firstLinePx > 0 ? firstLinePx * 15 : undefined,
+                  hanging: hangingPx > 0 ? hangingPx * 15 : undefined,
+                },
           spacing:
             lineHeightVal && !Number.isNaN(lineHeightVal)
               ? { line: Math.round(lineHeightVal * 240), after: 120 }
@@ -481,7 +488,7 @@ async function convertElementsToDocxChildren(
             tag === 'blockquote'
               ? { italics: true, color: '475569' }
               : tag === 'pre'
-                ? { font: 'Courier New', size: 20 }
+                ? { font: 'JetBrains Mono', size: 20 }
                 : {},
             notesState,
           ),
@@ -515,6 +522,27 @@ async function convertElementsToDocxChildren(
     }
 
     if (tag === 'table') {
+      const tableTheme = el.getAttribute('data-table-theme') || 'classic';
+      const borderStyleAttr = el.getAttribute('data-border-style') || 'solid';
+      const docxBorderStyle =
+        borderStyleAttr === 'none'
+          ? BorderStyle.NONE
+          : borderStyleAttr === 'dashed'
+            ? BorderStyle.DASHED
+            : borderStyleAttr === 'dotted'
+              ? BorderStyle.DOTTED
+              : BorderStyle.SINGLE;
+      const themeHeaderHex =
+        tableTheme === 'corporate_blue'
+          ? '1E40AF'
+          : tableTheme === 'minimal_gray'
+            ? '334155'
+            : tableTheme === 'emerald_zebra'
+              ? '047857'
+              : tableTheme === 'dark_slate'
+                ? '0F172A'
+                : 'F1F5F9';
+
       const rows = Array.from(el.querySelectorAll('tr'));
       if (rows.length > 0) {
         const tableRows = rows.map((tr) => {
@@ -528,13 +556,37 @@ async function convertElementsToDocxChildren(
               const bgHex = parseColorToHex(cell.style.backgroundColor);
               const colspan = parseInt(cell.getAttribute('colspan') || '1', 10) || 1;
               const rowspan = parseInt(cell.getAttribute('rowspan') || '1', 10) || 1;
+              const vAlign =
+                cell.style.verticalAlign === 'middle'
+                  ? VerticalAlign.CENTER
+                  : cell.style.verticalAlign === 'bottom'
+                    ? VerticalAlign.BOTTOM
+                    : VerticalAlign.TOP;
+              const headerTextColor =
+                isHeader && tableTheme !== 'classic' ? 'FFFFFF' : undefined;
+
               return new TableCell({
                 columnSpan: colspan > 1 ? colspan : undefined,
                 rowSpan: rowspan > 1 ? rowspan : undefined,
-                shading: bgHex ? { fill: bgHex } : isHeader ? { fill: 'F1F5F9' } : undefined,
+                verticalAlign: vAlign,
+                shading: bgHex
+                  ? { fill: bgHex }
+                  : isHeader
+                    ? { fill: themeHeaderHex }
+                    : undefined,
+                borders: {
+                  top: { style: docxBorderStyle, size: 4, color: '94A3B8' },
+                  bottom: { style: docxBorderStyle, size: 4, color: '94A3B8' },
+                  left: { style: docxBorderStyle, size: 4, color: '94A3B8' },
+                  right: { style: docxBorderStyle, size: 4, color: '94A3B8' },
+                },
                 children: [
                   new Paragraph({
-                    children: collectInlineRuns(cell, isHeader ? { bold: true } : {}, notesState),
+                    children: collectInlineRuns(
+                      cell,
+                      isHeader ? { bold: true, color: headerTextColor } : {},
+                      notesState,
+                    ),
                   }),
                 ],
               });
@@ -574,28 +626,11 @@ function buildTokenRuns(template: string): TextRun[] {
     });
 }
 
-export async function exportToDocx(doc: LokalDocument): Promise<void> {
+export async function buildDocxBlob(doc: LokalDocument): Promise<Blob> {
   const parser = new DOMParser();
   const parsed = parser.parseFromString(doc.content || '<p></p>', 'text/html');
   const notesState: NoteCollectState = { footnotes: [], endnotes: [] };
   const children = await convertElementsToDocxChildren(parsed.body, notesState);
-
-  if (notesState.footnotes.length > 0) {
-    children.push(
-      new Paragraph({
-        heading: HeadingLevel.HEADING_3,
-        spacing: { before: 240 },
-        children: [new TextRun('Catatan Kaki')],
-      }),
-    );
-    notesState.footnotes.forEach((fn) => {
-      children.push(
-        new Paragraph({
-          children: [new TextRun({ text: `[${fn.index}] ${fn.text}`, size: 19, color: '475569' })],
-        }),
-      );
-    });
-  }
 
   if (notesState.endnotes.length > 0) {
     children.push(
@@ -617,6 +652,17 @@ export async function exportToDocx(doc: LokalDocument): Promise<void> {
   if (children.length === 0) {
     children.push(new Paragraph({ children: [] }));
   }
+
+  const footnotesMap: Record<number, { children: Paragraph[] }> = {};
+  notesState.footnotes.forEach((fn) => {
+    footnotesMap[fn.id] = {
+      children: [
+        new Paragraph({
+          children: [new TextRun({ text: fn.text, size: 18 })],
+        }),
+      ],
+    };
+  });
 
   const dims = PAPER_DIMENSIONS[doc.pageSetup.size];
   const margins = resolvePageMargins(doc.pageSetup);
@@ -680,6 +726,7 @@ export async function exportToDocx(doc: LokalDocument): Promise<void> {
 
   const docxDocument = new Document({
     title: doc.title,
+    footnotes: Object.keys(footnotesMap).length > 0 ? footnotesMap : undefined,
     sections: [
       {
         properties: {
@@ -705,7 +752,11 @@ export async function exportToDocx(doc: LokalDocument): Promise<void> {
     ],
   });
 
-  const blob = await Packer.toBlob(docxDocument);
+  return await Packer.toBlob(docxDocument);
+}
+
+export async function exportToDocx(doc: LokalDocument): Promise<void> {
+  const blob = await buildDocxBlob(doc);
   saveAs(blob, `${safeFilename(doc.title)}.docx`);
 }
 
@@ -723,10 +774,26 @@ export function exportToPdf(doc: LokalDocument): void {
     styleEl.id = styleId;
     document.head.appendChild(styleEl);
   }
+  const hf = doc.headerFooter;
+  const footerText = hf.enabled
+    ? (hf.footerText || '').replace(/\{PAGE\}/gi, '" counter(page) "').replace(/\{TOTAL\}/gi, '" counter(pages) "')
+    : '';
+  const headerText = hf.enabled ? (hf.headerText || '').replace(/"/g, '\\"') : '';
+
   styleEl.textContent = `
     @page {
       size: ${widthMm}mm ${heightMm}mm;
       margin: ${margins.topMm}mm ${margins.rightMm}mm ${margins.bottomMm}mm ${margins.leftMm}mm;
+      ${
+        hf.enabled && headerText
+          ? `@top-right { content: "${headerText}"; font-size: 9pt; color: #64748b; }`
+          : ''
+      }
+      ${
+        hf.enabled && footerText
+          ? `@bottom-center { content: "${footerText}"; font-size: 9pt; color: #64748b; }`
+          : ''
+      }
     }
   `;
 
@@ -746,7 +813,7 @@ export function exportToHtml(doc: LokalDocument): void {
   <title>${escapeHtml(doc.title)}</title>
   <style>
     body {
-      font-family: Calibri, "Segoe UI", Arial, sans-serif;
+      font-family: "Inter", Calibri, "Segoe UI", Arial, sans-serif;
       font-size: 11pt;
       line-height: 1.5;
       color: #111827;
@@ -754,9 +821,9 @@ export function exportToHtml(doc: LokalDocument): void {
       margin: 40px auto;
       padding: 0 24px;
     }
-    h1 { font-size: 22pt; color: #1e3a8a; }
-    h2 { font-size: 16pt; color: #1d4ed8; }
-    h3 { font-size: 13pt; color: #334155; }
+    h1 { font-size: 20pt; color: #1e3a8a; }
+    h2 { font-size: 15pt; color: #1d4ed8; }
+    h3 { font-size: 12.5pt; color: #334155; }
     table { border-collapse: collapse; width: 100%; margin: 12px 0; }
     td, th { border: 1px solid #94a3b8; padding: 6px 10px; text-align: left; }
     th { background: #f1f5f9; }
@@ -961,6 +1028,37 @@ function sanitizeImportedHtml(rawHtml: string): string {
   return parsed.body.innerHTML || '<p></p>';
 }
 
+export async function importDocxArrayBuffer(
+  arrayBuffer: ArrayBuffer,
+  baseTitle: string,
+): Promise<{ title: string; content: string }> {
+  try {
+    const nodeBuffer = (
+      globalThis as unknown as { Buffer?: { from: (ab: ArrayBuffer) => Uint8Array } }
+    ).Buffer;
+    const mammothInput = nodeBuffer
+      ? ({ buffer: nodeBuffer.from(arrayBuffer) } as unknown as { arrayBuffer: ArrayBuffer })
+      : { arrayBuffer };
+
+    const result = await mammoth.convertToHtml(mammothInput, {
+      styleMap: [
+        "p[style-name='Title'] => h1:fresh",
+        "p[style-name='Subtitle'] => h2:fresh",
+        "p[style-name='Quote'] => blockquote > p:fresh",
+        "p[style-name='Intense Quote'] => blockquote > p:fresh",
+        'u => u',
+        'strike => s',
+      ],
+    });
+    const content = sanitizeImportedHtml(result.value);
+    return { title: baseTitle, content };
+  } catch {
+    throw new Error(
+      'Berkas .docx rusak atau formatnya tidak valid. Pastikan berkas berasal dari Microsoft Word (.docx).',
+    );
+  }
+}
+
 export async function importDocumentFile(
   file: File,
 ): Promise<{ title: string; content: string }> {
@@ -973,16 +1071,8 @@ export async function importDocumentFile(
   }
 
   if (ext === 'docx') {
-    try {
-      const arrayBuffer = await file.arrayBuffer();
-      const result = await mammoth.convertToHtml({ arrayBuffer });
-      const content = sanitizeImportedHtml(result.value);
-      return { title: baseTitle, content };
-    } catch {
-      throw new Error(
-        'Berkas .docx rusak atau formatnya tidak valid. Pastikan berkas berasal dari Microsoft Word (.docx).',
-      );
-    }
+    const arrayBuffer = await file.arrayBuffer();
+    return await importDocxArrayBuffer(arrayBuffer, baseTitle);
   }
 
   if (ext === 'txt') {

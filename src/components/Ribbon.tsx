@@ -12,7 +12,9 @@ import {
   CheckSquare,
   ChevronDown,
   Circle,
+  ClipboardPaste,
   Columns,
+  Command,
   Eraser,
   Eye,
   FilePlus2,
@@ -27,17 +29,20 @@ import {
   List,
   ListOrdered,
   ListTree,
+  Mail,
   Maximize2,
   Merge,
   Minus,
   Moon,
   PaintBucket,
+  Paintbrush,
   Palette,
   Redo2,
   Rows,
   Ruler as RulerIcon,
   Search,
   SeparatorHorizontal,
+  Settings,
   Sigma,
   Sparkles,
   SplitSquareHorizontal,
@@ -53,6 +58,8 @@ import {
   Undo2,
   Unlink,
 } from 'lucide-react';
+import { captureFormatFromEditor } from '../lib/extensions';
+import { getUILabels } from '../lib/i18n';
 import { useDocStore } from '../store/useDocStore';
 import {
   FONT_FAMILIES,
@@ -124,6 +131,12 @@ export function Ribbon({ editor, pageCount }: RibbonProps) {
   const setSymbolModalOpen = useDocStore((s) => s.setSymbolModalOpen);
   const setChartModalOpen = useDocStore((s) => s.setChartModalOpen);
   const setStyleModalOpen = useDocStore((s) => s.setStyleModalOpen);
+  const setMailMergeOpen = useDocStore((s) => s.setMailMergeOpen);
+  const setSettingsOpen = useDocStore((s) => s.setSettingsOpen);
+  const setStatsModalOpen = useDocStore((s) => s.setStatsModalOpen);
+  const setCommandPaletteOpen = useDocStore((s) => s.setCommandPaletteOpen);
+  const formatPainterStyle = useDocStore((s) => s.formatPainterStyle);
+  const setFormatPainterStyle = useDocStore((s) => s.setFormatPainterStyle);
   const activeDocId = useDocStore((s) => s.activeDocId);
   const documents = useDocStore((s) => s.documents);
   const customStyles = useDocStore((s) => s.customStyles);
@@ -133,6 +146,7 @@ export function Ribbon({ editor, pageCount }: RibbonProps) {
   const updateSettings = useDocStore((s) => s.updateSettings);
   const showToast = useDocStore((s) => s.showToast);
 
+  const labels = getUILabels(settings.language);
   const activeDoc = documents.find((d) => d.id === activeDocId) ?? null;
 
   const [openPopover, setOpenPopover] = useState<
@@ -145,6 +159,7 @@ export function Ribbon({ editor, pageCount }: RibbonProps) {
     | 'tableBorder'
     | 'link'
     | 'shapes'
+    | 'paste'
     | null
   >(null);
   const [tableHover, setTableHover] = useState<{ rows: number; cols: number }>({
@@ -276,7 +291,6 @@ export function Ribbon({ editor, pageCount }: RibbonProps) {
   const plainText = editor?.getText() || '';
   const wordCount = activeDoc?.wordCount ?? 0;
   const charWithSpaces = plainText.length;
-  const charWithoutSpaces = plainText.replace(/\s+/g, '').length;
   const paragraphCount = editor ? editor.state.doc.content.childCount : 0;
   const readingMinutes = Math.max(1, Math.ceil(wordCount / 200));
 
@@ -311,11 +325,21 @@ export function Ribbon({ editor, pageCount }: RibbonProps) {
           }}
           className="px-3.5 py-1.5 mb-0.5 rounded-t text-xs font-semibold bg-[#1e40af] hover:bg-blue-800 text-white transition-colors whitespace-nowrap shrink-0 cursor-pointer"
         >
-          File
+          {labels.tabs.file}
         </button>
 
         {RIBBON_TABS.map((tab) => {
           const isActive = activeRibbonTab === tab.id;
+          const localizedLabel =
+            tab.id === 'beranda'
+              ? labels.tabs.home
+              : tab.id === 'sisipkan'
+                ? labels.tabs.insert
+                : tab.id === 'tata_letak'
+                  ? labels.tabs.layout
+                  : tab.id === 'tinjau'
+                    ? labels.tabs.review
+                    : labels.tabs.view;
           return (
             <button
               key={tab.id}
@@ -330,7 +354,7 @@ export function Ribbon({ editor, pageCount }: RibbonProps) {
                   : 'border-transparent text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200 hover:bg-slate-200/50 dark:hover:bg-slate-800/60'
               }`}
             >
-              {tab.label}
+              {localizedLabel}
             </button>
           );
         })}
@@ -341,7 +365,7 @@ export function Ribbon({ editor, pageCount }: RibbonProps) {
         {/* TAB: BERANDA */}
         {activeRibbonTab === 'beranda' && (
           <>
-            {/* Riwayat */}
+            {/* Riwayat, Pelukis Format & Tempel Spesial */}
             <div className="flex flex-col items-center gap-1 pr-3 border-r border-slate-200 dark:border-slate-800 shrink-0">
               <div className="flex items-center gap-0.5">
                 <button
@@ -349,6 +373,7 @@ export function Ribbon({ editor, pageCount }: RibbonProps) {
                   onClick={() => editor?.chain().focus().undo().run()}
                   disabled={!editor?.can().undo()}
                   title="Urungkan (Ctrl+Z)"
+                  aria-label="Urungkan"
                   className={iconBtnClass()}
                 >
                   <Undo2 className="w-4 h-4" />
@@ -358,12 +383,94 @@ export function Ribbon({ editor, pageCount }: RibbonProps) {
                   onClick={() => editor?.chain().focus().redo().run()}
                   disabled={!editor?.can().redo()}
                   title="Ulangi (Ctrl+Y)"
+                  aria-label="Ulangi"
                   className={iconBtnClass()}
                 >
                   <Redo2 className="w-4 h-4" />
                 </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (!editor) return;
+                    if (formatPainterStyle) {
+                      setFormatPainterStyle(null);
+                    } else {
+                      setFormatPainterStyle(captureFormatFromEditor(editor));
+                      showToast(
+                        'info',
+                        'Format disalin. Pilih teks target untuk menerapkannya.',
+                      );
+                    }
+                  }}
+                  title="Pelukis Format (Salin & Terapkan Gaya)"
+                  aria-label="Pelukis Format"
+                  className={iconBtnClass(Boolean(formatPainterStyle))}
+                >
+                  <Paintbrush className="w-3.5 h-3.5" />
+                </button>
+                <div className="relative">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setOpenPopover(openPopover === 'paste' ? null : 'paste')
+                    }
+                    title="Tempel Spesial"
+                    aria-label="Tempel Spesial"
+                    className={btnClass(openPopover === 'paste')}
+                  >
+                    <ClipboardPaste className="w-3.5 h-3.5" />
+                    <ChevronDown className="w-3 h-3 opacity-60" />
+                  </button>
+                  {openPopover === 'paste' && (
+                    <div className="fixed mt-1.5 z-50 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-md shadow-lg py-1 w-48">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setOpenPopover(null);
+                          void navigator.clipboard
+                            ?.readText()
+                            .then((txt) => {
+                              if (txt) editor?.chain().focus().insertContent(txt).run();
+                            })
+                            .catch(() =>
+                              showToast('info', 'Gunakan Ctrl+V untuk menempel.'),
+                            );
+                        }}
+                        className="w-full text-left px-3 py-1.5 text-xs hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                      >
+                        Tempel sebagai Teks Biasa
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setOpenPopover(null);
+                          void navigator.clipboard
+                            ?.readText()
+                            .then((txt) => {
+                              if (txt) {
+                                editor
+                                  ?.chain()
+                                  .focus()
+                                  .unsetAllMarks()
+                                  .insertContent(txt.replace(/\r?\n+/g, ' '))
+                                  .run();
+                              }
+                            })
+                            .catch(() =>
+                              showToast('info', 'Gunakan Ctrl+Shift+V untuk tempel tanpa format.'),
+                            );
+                        }}
+                        className="w-full text-left px-3 py-1.5 text-xs hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                      >
+                        Tempel Tanpa Format (Ctrl+Shift+V)
+                      </button>
+                    </div>
+                  )}
+                </div>
               </div>
-              <span className="text-[10px] text-slate-400 dark:text-slate-500">Riwayat</span>
+              <span className="text-[10px] text-slate-400 dark:text-slate-500">
+                Papan Klip
+              </span>
             </div>
 
             {/* Huruf */}
@@ -1422,22 +1529,28 @@ export function Ribbon({ editor, pageCount }: RibbonProps) {
                   <Search className="w-3.5 h-3.5" />
                   <span>Cari &amp; Ganti (Ctrl+F)</span>
                 </button>
+                <button
+                  type="button"
+                  onClick={() => setMailMergeOpen(true)}
+                  className={btnClass()}
+                >
+                  <Mail className="w-3.5 h-3.5" />
+                  <span>Mail Merge (CSV/Excel)</span>
+                </button>
               </div>
-              <span className="text-[10px] text-slate-400 dark:text-slate-500">Pencarian</span>
+              <span className="text-[10px] text-slate-400 dark:text-slate-500">
+                Pencarian &amp; Otomasi
+              </span>
             </div>
 
             <div className="flex flex-col items-start gap-1 shrink-0">
-              <div className="flex items-center gap-4 h-7 text-xs text-slate-700 dark:text-slate-200 whitespace-nowrap">
+              <div className="flex items-center gap-3 h-7 text-xs text-slate-700 dark:text-slate-200 whitespace-nowrap">
                 <span className="tabular-nums">
                   <strong className="font-semibold">{wordCount.toLocaleString('id-ID')}</strong> Kata
                 </span>
                 <span aria-hidden="true" className="text-slate-300 dark:text-slate-700">·</span>
                 <span className="tabular-nums">
-                  <strong className="font-semibold">{charWithSpaces.toLocaleString('id-ID')}</strong> Karakter (dengan spasi)
-                </span>
-                <span aria-hidden="true" className="text-slate-300 dark:text-slate-700">·</span>
-                <span className="tabular-nums">
-                  <strong className="font-semibold">{charWithoutSpaces.toLocaleString('id-ID')}</strong> Tanpa spasi
+                  <strong className="font-semibold">{charWithSpaces.toLocaleString('id-ID')}</strong> Karakter
                 </span>
                 <span aria-hidden="true" className="text-slate-300 dark:text-slate-700">·</span>
                 <span className="tabular-nums">
@@ -1449,6 +1562,14 @@ export function Ribbon({ editor, pageCount }: RibbonProps) {
                 </span>
                 <span aria-hidden="true" className="text-slate-300 dark:text-slate-700">·</span>
                 <span className="tabular-nums">~{readingMinutes} menit baca</span>
+                <button
+                  type="button"
+                  onClick={() => setStatsModalOpen(true)}
+                  className={btnClass()}
+                >
+                  <BarChart3 className="w-3.5 h-3.5" />
+                  <span>Statistik Lanjutan</span>
+                </button>
               </div>
               <span className="text-[10px] text-slate-400 dark:text-slate-500">
                 Statistik Dokumen
@@ -1484,7 +1605,7 @@ export function Ribbon({ editor, pageCount }: RibbonProps) {
                   className={btnClass(settings.showRuler)}
                 >
                   <RulerIcon className="w-3.5 h-3.5" />
-                  <span>Penggaris</span>
+                  <span>Penggaris ({settings.rulerUnit})</span>
                 </button>
                 <button
                   type="button"
@@ -1510,6 +1631,25 @@ export function Ribbon({ editor, pageCount }: RibbonProps) {
                   <Maximize2 className="w-3.5 h-3.5" />
                   <span>Mode Fokus</span>
                 </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    updateSettings({ typewriterMode: !settings.typewriterMode })
+                  }
+                  className={btnClass(settings.typewriterMode)}
+                  title="Gulir otomatis agar baris kursor tetap di tengah layar"
+                >
+                  <Type className="w-3.5 h-3.5" />
+                  <span>Mesin Tik</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => updateSettings({ presentationMode: true })}
+                  className={btnClass(settings.presentationMode)}
+                >
+                  <BookOpen className="w-3.5 h-3.5" />
+                  <span>{labels.presentationMode}</span>
+                </button>
               </div>
               <span className="text-[10px] text-slate-400 dark:text-slate-500">
                 Tampilan Area Kerja
@@ -1525,6 +1665,22 @@ export function Ribbon({ editor, pageCount }: RibbonProps) {
                 >
                   <FilePlus2 className="w-3.5 h-3.5" />
                   <span>Templat &amp; Berkas</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setCommandPaletteOpen(true)}
+                  className={btnClass()}
+                >
+                  <Command className="w-3.5 h-3.5" />
+                  <span>Palet (Ctrl+K)</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSettingsOpen(true)}
+                  className={btnClass()}
+                >
+                  <Settings className="w-3.5 h-3.5" />
+                  <span>{labels.settings}</span>
                 </button>
                 <button
                   type="button"

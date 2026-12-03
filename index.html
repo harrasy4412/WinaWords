@@ -3,11 +3,22 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self';"
+    />
     <title>LokalDoc — Pengolah Kata Lokal</title>
     <meta name="description" content="Aplikasi pengolah kata offline modern yang berjalan 100% di browser tanpa backend dan tanpa layanan cloud." />
     <meta property="og:title" content="LokalDoc — Pengolah Kata Lokal" />
     <meta property="og:description" content="Aplikasi pengolah kata offline modern yang berjalan 100% di browser tanpa backend dan tanpa layanan cloud." />
     <meta property="og:type" content="website" />
+    <meta name="theme-color" content="#1e40af" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+    <meta name="apple-mobile-web-app-title" content="LokalDoc" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <link rel="icon" type="image/svg+xml" href="/icon.svg" />
   </head>
   <body class="antialiased selection:bg-blue-600/20 selection:text-blue-900 dark:selection:bg-blue-400/30 dark:selection:text-blue-100">
     <div id="root"></div>

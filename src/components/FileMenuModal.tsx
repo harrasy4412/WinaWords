@@ -1,6 +1,8 @@
 import { useRef, useState } from 'react';
 import {
+  ArchiveRestore,
   ArrowLeft,
+  BookmarkPlus,
   Check,
   Download,
   FileCode,
@@ -8,6 +10,7 @@ import {
   FileSpreadsheet,
   FileText,
   FolderOpen,
+  HardDriveDownload,
   Pencil,
   Printer,
   Save,
@@ -16,6 +19,7 @@ import {
   Upload,
   X,
 } from 'lucide-react';
+import { exportBackupZip, importBackupZip } from '../lib/backup';
 import {
   exportToDocx,
   exportToHtml,
@@ -24,15 +28,28 @@ import {
   exportToTxt,
   importDocumentFile,
 } from '../lib/exporters';
+import { openDocxFromDisk, saveDocxToDisk } from '../lib/fileSystem';
 import { DOCUMENT_TEMPLATES } from '../lib/templates';
 import { useDocStore } from '../store/useDocStore';
+import type { TemplateCategory } from '../types/document';
 
 type BackstageSection = 'baru' | 'buka' | 'simpan_ekspor' | 'impor';
+
+const TEMPLATE_CATEGORIES: TemplateCategory[] = [
+  'Semua',
+  'Surat',
+  'Laporan',
+  'CV',
+  'Proposal',
+  'Invoice',
+  'Notulen',
+];
 
 export function FileMenuModal() {
   const isFileMenuOpen = useDocStore((s) => s.isFileMenuOpen);
   const setFileMenuOpen = useDocStore((s) => s.setFileMenuOpen);
   const documents = useDocStore((s) => s.documents);
+  const customTemplates = useDocStore((s) => s.customTemplates);
   const activeDocId = useDocStore((s) => s.activeDocId);
   const createDocument = useDocStore((s) => s.createDocument);
   const openDocument = useDocStore((s) => s.openDocument);
@@ -40,11 +57,20 @@ export function FileMenuModal() {
   const deleteDocument = useDocStore((s) => s.deleteDocument);
   const duplicateAsDocument = useDocStore((s) => s.duplicateAsDocument);
   const saveDocumentNow = useDocStore((s) => s.saveDocumentNow);
+  const saveActiveDocAsTemplate = useDocStore((s) => s.saveActiveDocAsTemplate);
+  const removeCustomTemplate = useDocStore((s) => s.removeCustomTemplate);
+  const restoreFromBackupData = useDocStore((s) => s.restoreFromBackupData);
   const showToast = useDocStore((s) => s.showToast);
 
   const activeDoc = documents.find((d) => d.id === activeDocId) ?? null;
 
   const [section, setSection] = useState<BackstageSection>('buka');
+  const [tplCategory, setTplCategory] = useState<TemplateCategory>('Semua');
+  const [newTplName, setNewTplName] = useState('');
+  const [newTplCat, setNewTplCat] = useState<Exclude<TemplateCategory, 'Semua'>>('Surat');
+  const [newTplDesc, setNewTplDesc] = useState('');
+  const [showSaveTplForm, setShowSaveTplForm] = useState(false);
+
   const [searchQuery, setSearchQuery] = useState('');
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editingTitle, setEditingTitle] = useState('');
@@ -55,8 +81,15 @@ export function FileMenuModal() {
   const [importError, setImportError] = useState<string | null>(null);
   const [exportingDocx, setExportingDocx] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const zipInputRef = useRef<HTMLInputElement | null>(null);
 
   if (!isFileMenuOpen) return null;
+
+  const allTemplates = [...customTemplates, ...DOCUMENT_TEMPLATES];
+  const visibleTemplates =
+    tplCategory === 'Semua'
+      ? allTemplates
+      : allTemplates.filter((t) => t.category === tplCategory);
 
   const filteredDocs = documents.filter((doc) =>
     doc.title.toLowerCase().includes(searchQuery.trim().toLowerCase()),
@@ -81,8 +114,7 @@ export function FileMenuModal() {
       await createDocument('kosong', title, content);
       showToast('success', `Berhasil mengimpor "${title}".`);
     } catch (err) {
-      const msg =
-        err instanceof Error ? err.message : 'Berkas gagal diimpor.';
+      const msg = err instanceof Error ? err.message : 'Berkas gagal diimpor.';
       setImportError(msg);
       showToast('error', msg);
     } finally {
@@ -100,6 +132,51 @@ export function FileMenuModal() {
       showToast('error', 'Gagal mengekspor dokumen ke format .docx.');
     } finally {
       setExportingDocx(false);
+    }
+  };
+
+  const handleOpenDiskDocx = async () => {
+    try {
+      const res = await openDocxFromDisk();
+      if (res) {
+        await createDocument('kosong', res.title, res.content);
+        showToast('success', `Berhasil membuka "${res.title}.docx" dari disk.`);
+      }
+    } catch {
+      showToast('error', 'Gagal membaca berkas .docx dari komputer.');
+    }
+  };
+
+  const handleSaveDiskDocx = async () => {
+    if (!activeDoc) return;
+    try {
+      const res = await saveDocxToDisk(activeDoc);
+      if (res.saved) {
+        showToast('success', `Berkas disimpan langsung ke "${res.filename}".`);
+      }
+    } catch {
+      showToast('error', 'Gagal menyimpan berkas .docx ke disk.');
+    }
+  };
+
+  const handleRestoreZip = async (file: File | undefined) => {
+    if (!file) return;
+    setImporting(true);
+    setImportError(null);
+    try {
+      const data = await importBackupZip(file);
+      const res = await restoreFromBackupData(data.documents, data.customTemplates);
+      showToast(
+        'success',
+        `Berhasil memulihkan ${res.importedDocs} dokumen & ${res.importedTemplates} templat.`,
+      );
+      setFileMenuOpen(false);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Gagal memulihkan arsip ZIP.';
+      setImportError(msg);
+      showToast('error', msg);
+    } finally {
+      setImporting(false);
     }
   };
 
@@ -123,16 +200,14 @@ export function FileMenuModal() {
               <span>Kembali ke Editor</span>
             </button>
 
-            <h2 className="text-lg font-bold tracking-tight mb-4 px-2">
-              Menu File
-            </h2>
+            <h2 className="text-lg font-bold tracking-tight mb-4 px-2">Menu File</h2>
 
             <nav className="flex md:flex-col gap-1 overflow-x-auto">
               {[
-                { id: 'baru', label: 'Dokumen Baru', icon: FilePlus },
+                { id: 'baru', label: 'Dokumen Baru & Templat', icon: FilePlus },
                 { id: 'buka', label: 'Buka & Terbaru', icon: FolderOpen },
-                { id: 'simpan_ekspor', label: 'Simpan & Ekspor', icon: Download },
-                { id: 'impor', label: 'Impor Berkas', icon: Upload },
+                { id: 'simpan_ekspor', label: 'Simpan, Disk & Ekspor', icon: Download },
+                { id: 'impor', label: 'Impor & Cadangan ZIP', icon: Upload },
               ].map((item) => {
                 const Icon = item.icon;
                 const active = section === item.id;
@@ -168,14 +243,14 @@ export function FileMenuModal() {
                   className="flex items-center gap-2.5 px-3 py-2.5 rounded text-xs font-medium text-left text-blue-100 hover:bg-white/10 hover:text-white whitespace-nowrap transition-colors cursor-pointer"
                 >
                   <Printer className="w-4 h-4 shrink-0" />
-                  <span>Cetak (Ctrl+P)</span>
+                  <span>Cetak / PDF (Ctrl+P)</span>
                 </button>
               )}
             </nav>
           </div>
 
           <div className="hidden md:block pt-4 border-t border-white/15 text-[11px] text-blue-100/80 leading-relaxed">
-            Seluruh dokumen tersimpan secara lokal di IndexedDB peramban Anda.
+            Seluruh dokumen tersimpan secara lokal di IndexedDB peramban Anda atau langsung ke disk komputer.
           </div>
         </aside>
 
@@ -184,16 +259,20 @@ export function FileMenuModal() {
           <div className="flex items-center justify-between mb-6">
             <div>
               <h3 className="text-xl font-semibold text-slate-900 dark:text-slate-100">
-                {section === 'baru' && 'Buat Dokumen Baru'}
+                {section === 'baru' && 'Perpustakaan Templat & Dokumen Baru'}
                 {section === 'buka' && 'Dokumen Terbaru'}
-                {section === 'simpan_ekspor' && 'Simpan & Ekspor Dokumen'}
-                {section === 'impor' && 'Impor dari Perangkat'}
+                {section === 'simpan_ekspor' && 'Simpan, Disk Komputer & Ekspor'}
+                {section === 'impor' && 'Impor Berkas & Cadangan ZIP'}
               </h3>
               <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                {section === 'baru' && 'Pilih templat awal untuk langsung mulai menulis.'}
-                {section === 'buka' && 'Kelola, ubah nama, atau buka dokumen yang tersimpan secara lokal.'}
-                {section === 'simpan_ekspor' && 'Simpan salinan baru atau ekspor ke berbagai format standar.'}
-                {section === 'impor' && 'Buka berkas .docx, .txt, .html, atau .md dari komputer Anda.'}
+                {section === 'baru' &&
+                  'Pilih templat bawaan atau kelola templat kustom sesuai kategori.'}
+                {section === 'buka' &&
+                  'Kelola, ubah nama, atau buka dokumen yang tersimpan secara lokal.'}
+                {section === 'simpan_ekspor' &&
+                  'Simpan ke IndexedDB, tulis langsung ke disk komputer, atau ekspor ke berbagai format.'}
+                {section === 'impor' &&
+                  'Buka berkas .docx, .txt, .html, .md atau pulihkan arsip cadangan .zip.'}
               </p>
             </div>
             <button
@@ -206,42 +285,166 @@ export function FileMenuModal() {
             </button>
           </div>
 
-          {/* SECTION: BARU (TEMPLATES) */}
+          {/* SECTION: BARU (TEMPLATE LIBRARY) */}
           {section === 'baru' && (
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              {DOCUMENT_TEMPLATES.map((tpl) => (
-                <button
-                  key={tpl.id}
-                  type="button"
-                  onClick={() => void createDocument(tpl.id)}
-                  className="text-left p-5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 hover:border-blue-600 dark:hover:border-blue-500 transition-colors cursor-pointer group"
+            <div className="space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap gap-1.5">
+                  {TEMPLATE_CATEGORIES.map((cat) => (
+                    <button
+                      key={cat}
+                      type="button"
+                      onClick={() => setTplCategory(cat)}
+                      className={`px-3 py-1 rounded text-xs font-medium cursor-pointer transition-colors ${
+                        tplCategory === cat
+                          ? 'bg-[#1e40af] text-white'
+                          : 'bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300 hover:border-blue-500'
+                      }`}
+                    >
+                      {cat}
+                    </button>
+                  ))}
+                </div>
+
+                {activeDoc && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setNewTplName(activeDoc.title);
+                      setShowSaveTplForm((v) => !v);
+                    }}
+                    className="flex items-center gap-1.5 px-3 py-1.5 rounded bg-emerald-700 text-white text-xs font-medium hover:bg-emerald-800 cursor-pointer"
+                  >
+                    <BookmarkPlus className="w-3.5 h-3.5" />
+                    <span>Simpan Dokumen Aktif sebagai Templat</span>
+                  </button>
+                )}
+              </div>
+
+              {showSaveTplForm && activeDoc && (
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    void saveActiveDocAsTemplate(newTplName, newTplCat, newTplDesc).then(() => {
+                      setShowSaveTplForm(false);
+                      setNewTplName('');
+                      setNewTplDesc('');
+                    });
+                  }}
+                  className="p-4 rounded-lg bg-white dark:bg-slate-900 border border-emerald-300 dark:border-emerald-800 space-y-3 text-xs"
                 >
-                  <div className="flex items-center justify-between mb-2">
-                    <span className="text-sm font-semibold text-slate-900 dark:text-slate-100 group-hover:text-blue-700 dark:group-hover:text-blue-400">
-                      {tpl.name}
-                    </span>
-                    <FilePlus className="w-4 h-4 text-slate-400 group-hover:text-blue-600" />
+                  <div className="font-semibold">Simpan sebagai Templat Kustom</div>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                    <input
+                      type="text"
+                      required
+                      value={newTplName}
+                      onChange={(e) => setNewTplName(e.target.value)}
+                      placeholder="Nama templat..."
+                      className="px-2.5 py-1.5 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+                    />
+                    <select
+                      value={newTplCat}
+                      onChange={(e) =>
+                        setNewTplCat(e.target.value as Exclude<TemplateCategory, 'Semua'>)
+                      }
+                      className="px-2.5 py-1.5 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+                    >
+                      {TEMPLATE_CATEGORIES.filter((c) => c !== 'Semua').map((c) => (
+                        <option key={c} value={c}>
+                          {c}
+                        </option>
+                      ))}
+                    </select>
+                    <input
+                      type="text"
+                      value={newTplDesc}
+                      onChange={(e) => setNewTplDesc(e.target.value)}
+                      placeholder="Deskripsi singkat..."
+                      className="px-2.5 py-1.5 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+                    />
                   </div>
-                  <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
-                    {tpl.description}
-                  </p>
-                </button>
-              ))}
+                  <div className="flex justify-end gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setShowSaveTplForm(false)}
+                      className="px-3 py-1 rounded border border-slate-300 dark:border-slate-700 cursor-pointer"
+                    >
+                      Batal
+                    </button>
+                    <button
+                      type="submit"
+                      className="px-3 py-1 rounded bg-emerald-700 text-white font-medium cursor-pointer"
+                    >
+                      Simpan Templat
+                    </button>
+                  </div>
+                </form>
+              )}
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                {visibleTemplates.map((tpl) => (
+                  <div
+                    key={tpl.id}
+                    className="p-5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 hover:border-blue-600 dark:hover:border-blue-500 transition-colors flex flex-col justify-between gap-3"
+                  >
+                    <button
+                      type="button"
+                      onClick={() => void createDocument(tpl.id)}
+                      className="text-left cursor-pointer group"
+                    >
+                      <div className="flex items-center justify-between mb-1.5">
+                        <span className="text-sm font-semibold text-slate-900 dark:text-slate-100 group-hover:text-blue-700 dark:group-hover:text-blue-400">
+                          {tpl.name}
+                        </span>
+                        <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                          {tpl.isCustom ? `Kustom · ${tpl.category}` : tpl.category}
+                        </span>
+                      </div>
+                      <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
+                        {tpl.description}
+                      </p>
+                    </button>
+                    {tpl.isCustom && (
+                      <div className="flex justify-end pt-2 border-t border-slate-100 dark:border-slate-800">
+                        <button
+                          type="button"
+                          onClick={() => void removeCustomTemplate(tpl.id)}
+                          className="flex items-center gap-1 text-[11px] text-red-600 hover:underline cursor-pointer"
+                        >
+                          <Trash2 className="w-3 h-3" />
+                          <span>Hapus Templat</span>
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                ))}
+              </div>
             </div>
           )}
 
           {/* SECTION: BUKA & TERBARU */}
           {section === 'buka' && (
             <div className="space-y-4">
-              <div className="relative">
-                <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-                <input
-                  type="text"
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder="Cari judul dokumen tersimpan..."
-                  className="w-full pl-9 pr-3 py-2 text-xs rounded-md border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 focus:outline-none focus:border-blue-600"
-                />
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="relative flex-1 min-w-[200px]">
+                  <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="text"
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                    placeholder="Cari judul dokumen tersimpan..."
+                    className="w-full pl-9 pr-3 py-2 text-xs rounded-md border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 focus:outline-none focus:border-blue-600"
+                  />
+                </div>
+                <button
+                  type="button"
+                  onClick={() => void handleOpenDiskDocx()}
+                  className="flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 hover:border-blue-600 cursor-pointer"
+                >
+                  <FolderOpen className="w-3.5 h-3.5 text-blue-700 dark:text-blue-400" />
+                  <span>Buka .docx dari Disk Komputer</span>
+                </button>
               </div>
 
               {filteredDocs.length === 0 ? (
@@ -366,27 +569,36 @@ export function FileMenuModal() {
           {/* SECTION: SIMPAN & EKSPOR */}
           {section === 'simpan_ekspor' && activeDoc && (
             <div className="space-y-6">
-              {/* Simpan & Simpan Sebagai */}
               <div className="p-5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg space-y-4">
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <div>
-                    <h4 className="text-sm font-semibold">Simpan ke Penyimpanan Lokal</h4>
+                    <h4 className="text-sm font-semibold">Simpan Dokumen</h4>
                     <p className="text-xs text-slate-500 dark:text-slate-400">
                       Dokumen aktif: {activeDoc.title}
                     </p>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      void saveDocumentNow(activeDoc.id).then(() =>
-                        showToast('success', 'Dokumen tersimpan.'),
-                      )
-                    }
-                    className="flex items-center gap-2 px-4 py-2 rounded text-xs font-medium bg-[#1e40af] text-white hover:bg-blue-800 cursor-pointer"
-                  >
-                    <Save className="w-3.5 h-3.5" />
-                    <span>Simpan Sekarang</span>
-                  </button>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => void handleSaveDiskDocx()}
+                      className="flex items-center gap-2 px-3.5 py-2 rounded text-xs font-medium border border-blue-600 text-blue-700 dark:text-blue-300 hover:bg-blue-50 dark:hover:bg-blue-950/50 cursor-pointer"
+                    >
+                      <HardDriveDownload className="w-3.5 h-3.5" />
+                      <span>Simpan .docx ke Disk Komputer</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        void saveDocumentNow(activeDoc.id).then(() =>
+                          showToast('success', 'Dokumen tersimpan.'),
+                        )
+                      }
+                      className="flex items-center gap-2 px-4 py-2 rounded text-xs font-medium bg-[#1e40af] text-white hover:bg-blue-800 cursor-pointer"
+                    >
+                      <Save className="w-3.5 h-3.5" />
+                      <span>Simpan ke Browser</span>
+                    </button>
+                  </div>
                 </div>
 
                 <form
@@ -412,7 +624,6 @@ export function FileMenuModal() {
                 </form>
               </div>
 
-              {/* Ekspor */}
               <div className="p-5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg">
                 <h4 className="text-sm font-semibold mb-3">Ekspor Dokumen</h4>
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
@@ -424,10 +635,12 @@ export function FileMenuModal() {
                   >
                     <div className="flex items-center gap-2 text-xs font-semibold text-blue-700 dark:text-blue-400">
                       <FileSpreadsheet className="w-4 h-4" />
-                      <span>{exportingDocx ? 'Menyiapkan .docx...' : 'Microsoft Word (.docx)'}</span>
+                      <span>
+                        {exportingDocx ? 'Menyiapkan .docx...' : 'Microsoft Word (.docx)'}
+                      </span>
                     </div>
                     <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">
-                      Format dokumen standar lengkap dengan tabel, gambar, dan gaya teks.
+                      Lengkap dengan gaya, tabel, gambar, header/footer, daftar isi &amp; footnote.
                     </p>
                   </button>
 
@@ -444,7 +657,7 @@ export function FileMenuModal() {
                       <span>Dokumen PDF (.pdf)</span>
                     </div>
                     <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">
-                      Cetak atau simpan sebagai PDF melalui dialog cetak peramban.
+                      Ukuran kertas, margin, dan pemisah halaman konsisten siap cetak.
                     </p>
                   </button>
 
@@ -503,25 +716,25 @@ export function FileMenuModal() {
             </div>
           )}
 
-          {/* SECTION: IMPOR */}
+          {/* SECTION: IMPOR & BACKUP ZIP */}
           {section === 'impor' && (
-            <div className="space-y-4">
+            <div className="space-y-6">
               <div
                 onDragOver={(e) => e.preventDefault()}
                 onDrop={(e) => {
                   e.preventDefault();
                   void handleImportFiles(e.dataTransfer.files);
                 }}
-                className="p-10 bg-white dark:bg-slate-900 border-2 border-dashed border-slate-300 dark:border-slate-700 rounded-lg text-center"
+                className="p-8 bg-white dark:bg-slate-900 border-2 border-dashed border-slate-300 dark:border-slate-700 rounded-lg text-center"
               >
                 <Upload className="w-8 h-8 text-blue-600 dark:text-blue-400 mx-auto mb-3" />
                 <h4 className="text-sm font-semibold text-slate-900 dark:text-slate-100 mb-1">
                   {importing
                     ? 'Memproses berkas secara lokal...'
-                    : 'Seret dan lepas berkas ke sini'}
+                    : 'Seret dan lepas berkas dokumen ke sini'}
                 </h4>
                 <p className="text-xs text-slate-500 dark:text-slate-400 mb-4">
-                  Mendukung format .docx (Microsoft Word), .txt, .html, dan .md. Diproses 100% di peramban.
+                  Mendukung .docx (Microsoft Word), .txt, .html, dan .md. Diproses 100% lokal di browser.
                 </p>
 
                 <input
@@ -541,8 +754,49 @@ export function FileMenuModal() {
                   onClick={() => fileInputRef.current?.click()}
                   className="px-4 py-2 text-xs font-medium rounded bg-[#1e40af] text-white hover:bg-blue-800 disabled:opacity-50 cursor-pointer"
                 >
-                  Pilih Berkas dari Komputer
+                  Pilih Berkas Dokumen
                 </button>
+              </div>
+
+              <div className="p-5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg flex flex-wrap items-center justify-between gap-4">
+                <div>
+                  <h4 className="text-sm font-semibold">Cadangan &amp; Pemulihan Seluruh Data (.zip)</h4>
+                  <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                    Ekspor semua dokumen dan templat kustom ke satu arsip ZIP, atau pulihkan dari cadangan sebelumnya.
+                  </p>
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      void exportBackupZip(documents, customTemplates).then(() =>
+                        showToast('success', 'Cadangan ZIP berhasil diunduh.'),
+                      )
+                    }
+                    className="flex items-center gap-1.5 px-3.5 py-2 rounded bg-[#1e40af] text-white text-xs font-medium hover:bg-blue-800 cursor-pointer"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    <span>Cadangkan Semua (.zip)</span>
+                  </button>
+                  <input
+                    ref={zipInputRef}
+                    type="file"
+                    accept=".zip"
+                    onChange={(e) => {
+                      void handleRestoreZip(e.target.files?.[0]);
+                      e.target.value = '';
+                    }}
+                    className="hidden"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => zipInputRef.current?.click()}
+                    className="flex items-center gap-1.5 px-3.5 py-2 rounded border border-slate-300 dark:border-slate-700 text-xs font-medium hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                  >
+                    <ArchiveRestore className="w-3.5 h-3.5" />
+                    <span>Pulihkan (.zip)</span>
+                  </button>
+                </div>
               </div>
 
               {importError && (

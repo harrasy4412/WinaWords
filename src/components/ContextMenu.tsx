@@ -126,6 +126,13 @@ export function ContextMenu({ editor, position, onClose }: ContextMenuProps) {
         </span>
         <span className="text-[10px] text-slate-400">Ctrl+V</span>
       </button>
+      <button type="button" onClick={() => void handlePaste()} className={itemClass}>
+        <span className="flex items-center gap-2">
+          <ClipboardPaste className="w-3.5 h-3.5 text-slate-500" />
+          <span>Tempel Tanpa Format</span>
+        </span>
+        <span className="text-[10px] text-slate-400">Ctrl+Shift+V</span>
+      </button>
 
       <div className="my-1 border-t border-slate-200 dark:border-slate-800" />
 

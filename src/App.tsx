@@ -1,24 +1,69 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { useEditor } from '@tiptap/react';
 import { AlertCircle, CheckCircle2, Info, Loader2, X } from 'lucide-react';
 import { ContextMenu } from './components/ContextMenu';
 import { DocumentTabs } from './components/DocumentTabs';
 import { EditorWorkspace, PAGE_GAP_PX } from './components/EditorWorkspace';
-import { FileMenuModal } from './components/FileMenuModal';
 import { FindReplacePanel } from './components/FindReplacePanel';
-import { ChartEditorModal } from './components/modals/ChartEditorModal';
-import { MathEditorModal } from './components/modals/MathEditorModal';
-import { StyleEditorModal } from './components/modals/StyleEditorModal';
-import { SymbolPickerModal } from './components/modals/SymbolPickerModal';
+import { OfflineIndicator } from './components/OfflineIndicator';
 import { Ribbon } from './components/Ribbon';
 import { StatusBar } from './components/StatusBar';
 import { TitleBar } from './components/TitleBar';
 import { useAutoSave } from './hooks/useAutoSave';
 import { useKeyboardShortcuts } from './hooks/useKeyboardShortcuts';
-import { createEditorExtensions } from './lib/extensions';
+import { createEditorExtensions, type AutocorrectConfig } from './lib/extensions';
 import { paginationPluginKey, type PaginationMetrics } from './lib/pagination';
 import { useDocStore } from './store/useDocStore';
 import { PAPER_DIMENSIONS, resolvePageMargins } from './types/document';
+
+const FileMenuModal = lazy(() =>
+  import('./components/FileMenuModal').then((m) => ({ default: m.FileMenuModal })),
+);
+const MathEditorModal = lazy(() =>
+  import('./components/modals/MathEditorModal').then((m) => ({
+    default: m.MathEditorModal,
+  })),
+);
+const SymbolPickerModal = lazy(() =>
+  import('./components/modals/SymbolPickerModal').then((m) => ({
+    default: m.SymbolPickerModal,
+  })),
+);
+const ChartEditorModal = lazy(() =>
+  import('./components/modals/ChartEditorModal').then((m) => ({
+    default: m.ChartEditorModal,
+  })),
+);
+const StyleEditorModal = lazy(() =>
+  import('./components/modals/StyleEditorModal').then((m) => ({
+    default: m.StyleEditorModal,
+  })),
+);
+const CommandPaletteModal = lazy(() =>
+  import('./components/modals/CommandPaletteModal').then((m) => ({
+    default: m.CommandPaletteModal,
+  })),
+);
+const MailMergeModal = lazy(() =>
+  import('./components/modals/MailMergeModal').then((m) => ({
+    default: m.MailMergeModal,
+  })),
+);
+const SettingsModal = lazy(() =>
+  import('./components/modals/SettingsModal').then((m) => ({
+    default: m.SettingsModal,
+  })),
+);
+const AdvancedStatsModal = lazy(() =>
+  import('./components/modals/AdvancedStatsModal').then((m) => ({
+    default: m.AdvancedStatsModal,
+  })),
+);
+const PresentationView = lazy(() =>
+  import('./components/PresentationView').then((m) => ({
+    default: m.PresentationView,
+  })),
+);
 
 const MM_TO_PX = 96 / 25.4;
 
@@ -28,6 +73,7 @@ export default function App() {
   const activeDocId = useDocStore((s) => s.activeDocId);
   const settings = useDocStore((s) => s.settings);
   const customStyles = useDocStore((s) => s.customStyles);
+  const autocorrectEntries = useDocStore((s) => s.autocorrectEntries);
   const toast = useDocStore((s) => s.toast);
   const initStore = useDocStore((s) => s.initStore);
   const updateDocumentContent = useDocStore((s) => s.updateDocumentContent);
@@ -46,6 +92,20 @@ export default function App() {
 
   const activeDocIdRef = useRef<string | null>(activeDocId);
   const isHydratingRef = useRef(false);
+
+  const autocorrectRef = useRef<AutocorrectConfig>({
+    autocorrectEnabled: settings.autocorrectEnabled,
+    smartQuotesEnabled: settings.smartQuotesEnabled,
+    entries: autocorrectEntries,
+  });
+
+  useEffect(() => {
+    autocorrectRef.current = {
+      autocorrectEnabled: settings.autocorrectEnabled,
+      smartQuotesEnabled: settings.smartQuotesEnabled,
+      entries: autocorrectEntries,
+    };
+  }, [settings.autocorrectEnabled, settings.smartQuotesEnabled, autocorrectEntries]);
 
   const metricsRef = useRef<PaginationMetrics>({
     pageWidthPx: 794,
@@ -79,10 +139,13 @@ export default function App() {
     document.documentElement.classList.toggle('dark', settings.theme === 'dark');
   }, [settings.theme]);
 
-  // Apply custom Style Gallery CSS variables globally
+  // Apply custom Style Gallery & defaultFont CSS variables globally
   useEffect(() => {
     const root = document.documentElement.style;
-    root.setProperty('--style-normal-font', customStyles.normal.fontFamily);
+    root.setProperty(
+      '--style-normal-font',
+      settings.defaultFont || customStyles.normal.fontFamily,
+    );
     root.setProperty('--style-normal-size', customStyles.normal.fontSize);
     root.setProperty('--style-normal-color', customStyles.normal.color);
     root.setProperty('--style-normal-lh', customStyles.normal.lineHeight);
@@ -109,10 +172,14 @@ export default function App() {
     root.setProperty('--style-code-font', customStyles.code.fontFamily);
     root.setProperty('--style-code-size', customStyles.code.fontSize);
     root.setProperty('--style-code-color', customStyles.code.color);
-  }, [customStyles]);
+  }, [customStyles, settings.defaultFont]);
 
   const extensions = useMemo(
-    () => createEditorExtensions(() => metricsRef.current),
+    () =>
+      createEditorExtensions(
+        () => metricsRef.current,
+        () => autocorrectRef.current,
+      ),
     [],
   );
 
@@ -123,6 +190,9 @@ export default function App() {
       attributes: {
         class: 'lokaldoc-editor',
         spellcheck: 'true',
+        role: 'textbox',
+        'aria-multiline': 'true',
+        'aria-label': 'Area penulisan dokumen',
       },
     },
     onUpdate: ({ editor: ed }) => {
@@ -149,7 +219,6 @@ export default function App() {
     },
   });
 
-  // Update pagination metrics whenever active document's page setup or header/footer changes
   useEffect(() => {
     if (!activeDoc) return;
     const dims = PAPER_DIMENSIONS[activeDoc.pageSetup.size];
@@ -171,13 +240,11 @@ export default function App() {
     };
 
     if (editor && !editor.isDestroyed) {
-      // Trigger a benign non-doc-changing dispatch so decorations re-render and pagination re-measures
       const tr = editor.state.tr.setMeta('addToHistory', false);
       editor.view.dispatch(tr);
     }
   }, [activeDoc, editor]);
 
-  // Hydrate content when switching active document tab
   const lastLoadedDocKeyRef = useRef<string>('');
   useEffect(() => {
     if (!editor || !activeDoc) return;
@@ -209,6 +276,8 @@ export default function App() {
 
   return (
     <div className="h-screen w-screen flex flex-col overflow-hidden bg-slate-100 dark:bg-slate-950 text-slate-900 dark:text-slate-100">
+      <OfflineIndicator />
+
       {!settings.focusMode && (
         <>
           <TitleBar editor={editor} />
@@ -245,16 +314,24 @@ export default function App() {
         position={contextMenuPos}
         onClose={() => setContextMenuPos(null)}
       />
-      <FileMenuModal />
-      <MathEditorModal editor={editor} />
-      <SymbolPickerModal editor={editor} />
-      <ChartEditorModal editor={editor} />
-      <StyleEditorModal />
 
-      {/* Toast Notifications */}
+      <Suspense fallback={null}>
+        <FileMenuModal />
+        <MathEditorModal editor={editor} />
+        <SymbolPickerModal editor={editor} />
+        <ChartEditorModal editor={editor} />
+        <StyleEditorModal />
+        <CommandPaletteModal editor={editor} />
+        <MailMergeModal editor={editor} />
+        <SettingsModal />
+        <AdvancedStatsModal pageCount={pageCount} />
+        {settings.presentationMode && <PresentationView doc={activeDoc} />}
+      </Suspense>
+
       {toast && (
         <div
           role="status"
+          aria-live="polite"
           className={`no-print fixed bottom-10 right-5 z-50 flex items-center gap-2.5 px-3.5 py-2.5 rounded-md shadow-lg border text-xs font-medium max-w-sm ${
             toast.type === 'error'
               ? 'bg-red-50 dark:bg-red-950 border-red-200 dark:border-red-800 text-red-800 dark:text-red-200'

@@ -1,14 +1,22 @@
 import { create } from 'zustand';
 import {
+  deleteCustomTemplate,
   deleteDocumentById,
+  getAllCustomTemplates,
   getAllDocuments,
+  getStorageQuotaStatus,
+  saveCustomTemplate,
   saveDocument,
 } from '../lib/db';
 import { getTemplateById } from '../lib/templates';
 import {
+  DEFAULT_AUTOCORRECT_ENTRIES,
   DEFAULT_STYLES,
+  FONT_FAMILIES,
   resolvePageMargins,
+  type AutocorrectEntry,
   type CustomStyleId,
+  type DocumentTemplate,
   type EditorSettings,
   type HeaderFooterConfig,
   type LokalDocument,
@@ -16,18 +24,54 @@ import {
   type RibbonTab,
   type SaveStatus,
   type StyleDefinition,
-  type TemplateId,
+  type TemplateCategory,
 } from '../types/document';
 
 const SETTINGS_STORAGE_KEY = 'lokaldoc_settings_v1';
 const SESSION_TABS_KEY = 'lokaldoc_open_tabs_v1';
 const CUSTOM_STYLES_KEY = 'lokaldoc_custom_styles_v1';
+const AUTOCORRECT_KEY = 'lokaldoc_autocorrect_v1';
+const RECOVERY_KEY = 'lokaldoc_recovery_draft_v1';
+
+export interface FormatPainterStyle {
+  fontFamily: string | null;
+  fontSize: string | null;
+  color: string | null;
+  highlight: string | null;
+  bold: boolean;
+  italic: boolean;
+  underline: boolean;
+  strike: boolean;
+}
+
+export interface RecoveryDraftSnapshot {
+  docId: string;
+  title: string;
+  content: string;
+  savedAt: number;
+}
+
+export interface StorageQuotaState {
+  usageBytes: number;
+  quotaBytes: number;
+  percentUsed: number;
+  nearLimit: boolean;
+}
 
 const DEFAULT_SETTINGS: EditorSettings = {
   theme: 'light',
   zoom: 100,
   showRuler: true,
   focusMode: false,
+  presentationMode: false,
+  typewriterMode: false,
+  language: 'id',
+  defaultFont: FONT_FAMILIES[0].value,
+  autosaveIntervalSec: 2,
+  rulerUnit: 'cm',
+  autocorrectEnabled: true,
+  smartQuotesEnabled: true,
+  markdownShortcutsEnabled: true,
 };
 
 function loadSettings(): EditorSettings {
@@ -40,6 +84,27 @@ function loadSettings(): EditorSettings {
       zoom: typeof parsed.zoom === 'number' ? Math.min(200, Math.max(50, parsed.zoom)) : 100,
       showRuler: typeof parsed.showRuler === 'boolean' ? parsed.showRuler : true,
       focusMode: false,
+      presentationMode: false,
+      typewriterMode: typeof parsed.typewriterMode === 'boolean' ? parsed.typewriterMode : false,
+      language: parsed.language === 'en' ? 'en' : 'id',
+      defaultFont:
+        typeof parsed.defaultFont === 'string' && parsed.defaultFont
+          ? parsed.defaultFont
+          : DEFAULT_SETTINGS.defaultFont,
+      autosaveIntervalSec:
+        typeof parsed.autosaveIntervalSec === 'number' &&
+        [1, 2, 5, 10].includes(parsed.autosaveIntervalSec)
+          ? parsed.autosaveIntervalSec
+          : 2,
+      rulerUnit: parsed.rulerUnit === 'in' ? 'in' : 'cm',
+      autocorrectEnabled:
+        typeof parsed.autocorrectEnabled === 'boolean' ? parsed.autocorrectEnabled : true,
+      smartQuotesEnabled:
+        typeof parsed.smartQuotesEnabled === 'boolean' ? parsed.smartQuotesEnabled : true,
+      markdownShortcutsEnabled:
+        typeof parsed.markdownShortcutsEnabled === 'boolean'
+          ? parsed.markdownShortcutsEnabled
+          : true,
     };
   } catch {
     return DEFAULT_SETTINGS;
@@ -76,6 +141,51 @@ function persistCustomStyles(styles: Record<CustomStyleId, StyleDefinition>) {
     localStorage.setItem(CUSTOM_STYLES_KEY, JSON.stringify(styles));
   } catch {
     // ignore
+  }
+}
+
+function loadAutocorrect(): AutocorrectEntry[] {
+  try {
+    const raw = localStorage.getItem(AUTOCORRECT_KEY);
+    if (!raw) return DEFAULT_AUTOCORRECT_ENTRIES;
+    const parsed = JSON.parse(raw) as AutocorrectEntry[];
+    return Array.isArray(parsed) ? parsed : DEFAULT_AUTOCORRECT_ENTRIES;
+  } catch {
+    return DEFAULT_AUTOCORRECT_ENTRIES;
+  }
+}
+
+function persistAutocorrect(entries: AutocorrectEntry[]) {
+  try {
+    localStorage.setItem(AUTOCORRECT_KEY, JSON.stringify(entries));
+  } catch {
+    // ignore
+  }
+}
+
+export function writeRecoverySnapshot(snapshot: RecoveryDraftSnapshot | null) {
+  try {
+    if (!snapshot) {
+      localStorage.removeItem(RECOVERY_KEY);
+    } else {
+      localStorage.setItem(RECOVERY_KEY, JSON.stringify(snapshot));
+    }
+  } catch {
+    // ignore
+  }
+}
+
+function readRecoverySnapshot(): RecoveryDraftSnapshot | null {
+  try {
+    const raw = localStorage.getItem(RECOVERY_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as RecoveryDraftSnapshot;
+    if (parsed && typeof parsed.docId === 'string' && typeof parsed.content === 'string') {
+      return parsed;
+    }
+    return null;
+  } catch {
+    return null;
   }
 }
 
@@ -137,29 +247,49 @@ export interface ToastMessage {
 interface DocStoreState {
   initialized: boolean;
   documents: LokalDocument[];
+  customTemplates: DocumentTemplate[];
   openTabIds: string[];
   activeDocId: string | null;
   saveStatus: SaveStatus;
   saveError: string | null;
   settings: EditorSettings;
   customStyles: Record<CustomStyleId, StyleDefinition>;
+  autocorrectEntries: AutocorrectEntry[];
+  formatPainterStyle: FormatPainterStyle | null;
+  recoveryDraft: RecoveryDraftSnapshot | null;
+  storageQuota: StorageQuotaState;
   activeRibbonTab: RibbonTab;
+
   isFileMenuOpen: boolean;
   isFindReplaceOpen: boolean;
   isMathModalOpen: boolean;
   isSymbolModalOpen: boolean;
   isChartModalOpen: boolean;
   isStyleModalOpen: boolean;
+  isCommandPaletteOpen: boolean;
+  isMailMergeOpen: boolean;
+  isSettingsOpen: boolean;
+  isStatsModalOpen: boolean;
   editingChartPos: number | null;
   editingMathPos: { pos: number; latex: string; displayMode: boolean } | null;
   toast: ToastMessage | null;
 
   initStore: () => Promise<void>;
-  createDocument: (templateId?: TemplateId, customTitle?: string, customContent?: string) => Promise<LokalDocument>;
+  refreshStorageQuota: () => Promise<void>;
+  createDocument: (
+    templateId?: string,
+    customTitle?: string,
+    customContent?: string,
+  ) => Promise<LokalDocument>;
   openDocument: (id: string) => void;
   closeTab: (id: string) => void;
   setActiveDoc: (id: string) => void;
-  updateDocumentContent: (id: string, content: string, wordCount?: number, charCount?: number) => void;
+  updateDocumentContent: (
+    id: string,
+    content: string,
+    wordCount?: number,
+    charCount?: number,
+  ) => void;
   renameDocument: (id: string, title: string) => Promise<void>;
   deleteDocument: (id: string) => Promise<void>;
   duplicateAsDocument: (id: string, newTitle: string) => Promise<LokalDocument | null>;
@@ -172,9 +302,27 @@ interface DocStoreState {
   saveDocumentNow: (id: string) => Promise<void>;
   setSaveStatus: (status: SaveStatus, error?: string | null) => void;
 
+  saveActiveDocAsTemplate: (
+    name: string,
+    category: Exclude<TemplateCategory, 'Semua'>,
+    description: string,
+  ) => Promise<DocumentTemplate | null>;
+  removeCustomTemplate: (id: string) => Promise<void>;
+  restoreFromBackupData: (
+    docs: LokalDocument[],
+    templates: DocumentTemplate[],
+  ) => Promise<{ importedDocs: number; importedTemplates: number }>;
+
+  applyRecoveryDraft: () => Promise<void>;
+  dismissRecoveryDraft: () => void;
+
   updateSettings: (partial: Partial<EditorSettings>) => void;
   updateCustomStyle: (id: CustomStyleId, partial: Partial<StyleDefinition>) => void;
   resetCustomStyles: () => void;
+  setAutocorrectEntries: (entries: AutocorrectEntry[]) => void;
+  resetAutocorrectEntries: () => void;
+  setFormatPainterStyle: (style: FormatPainterStyle | null) => void;
+
   setActiveRibbonTab: (tab: RibbonTab) => void;
   setFileMenuOpen: (open: boolean) => void;
   setFindReplaceOpen: (open: boolean) => void;
@@ -185,6 +333,11 @@ interface DocStoreState {
   setSymbolModalOpen: (open: boolean) => void;
   setChartModalOpen: (open: boolean, editingPos?: number | null) => void;
   setStyleModalOpen: (open: boolean) => void;
+  setCommandPaletteOpen: (open: boolean) => void;
+  setMailMergeOpen: (open: boolean) => void;
+  setSettingsOpen: (open: boolean) => void;
+  setStatsModalOpen: (open: boolean) => void;
+
   showToast: (type: ToastMessage['type'], text: string) => void;
   clearToast: () => void;
 }
@@ -192,19 +345,29 @@ interface DocStoreState {
 export const useDocStore = create<DocStoreState>((set, get) => ({
   initialized: false,
   documents: [],
+  customTemplates: [],
   openTabIds: [],
   activeDocId: null,
   saveStatus: 'saved',
   saveError: null,
   settings: loadSettings(),
   customStyles: loadCustomStyles(),
+  autocorrectEntries: loadAutocorrect(),
+  formatPainterStyle: null,
+  recoveryDraft: null,
+  storageQuota: { usageBytes: 0, quotaBytes: 0, percentUsed: 0, nearLimit: false },
   activeRibbonTab: 'beranda',
+
   isFileMenuOpen: false,
   isFindReplaceOpen: false,
   isMathModalOpen: false,
   isSymbolModalOpen: false,
   isChartModalOpen: false,
   isStyleModalOpen: false,
+  isCommandPaletteOpen: false,
+  isMailMergeOpen: false,
+  isSettingsOpen: false,
+  isStatsModalOpen: false,
   editingChartPos: null,
   editingMathPos: null,
   toast: null,
@@ -212,7 +375,11 @@ export const useDocStore = create<DocStoreState>((set, get) => ({
   initStore: async () => {
     if (get().initialized) return;
     try {
-      const rawDocs = await getAllDocuments();
+      const [rawDocs, customTemplates, quota] = await Promise.all([
+        getAllDocuments(),
+        getAllCustomTemplates(),
+        getStorageQuotaStatus(),
+      ]);
       let docs = rawDocs.map(normalizeDocument);
 
       if (docs.length === 0) {
@@ -222,16 +389,16 @@ export const useDocStore = create<DocStoreState>((set, get) => ({
           content: `
             <h1>Selamat Datang di LokalDoc</h1>
             <p><strong>LokalDoc</strong> adalah pengolah kata modern yang berjalan <strong>100% secara lokal dan luring (offline)</strong> langsung di peramban Anda. Seluruh dokumen disimpan otomatis ke penyimpanan lokal peramban (<em>IndexedDB</em>) tanpa koneksi internet, tanpa akun, dan tanpa server eksternal.</p>
-            <h2>Fitur Utama yang Dapat Anda Gunakan</h2>
+            <h2>Fitur Produktivitas &amp; Tata Letak</h2>
             <ul>
               <li><strong>Paginasi &amp; Tata Letak Nyata</strong>: Halaman otomatis terpecah sesuai ukuran kertas (A4, Letter, Legal), dilengkapi header &amp; footer yang dapat disunting langsung menggunakan token <code>{PAGE}</code> dan <code>{TOTAL}</code>.</li>
-              <li><strong>Navigasi &amp; Referensi Ilmiah</strong>: Sisipkan Daftar Isi otomatis dari Heading 1–3, catatan kaki (<em>footnote</em>), catatan akhir (<em>endnote</em>), serta persamaan matematika KaTeX.</li>
-              <li><strong>Tabel, Gambar, Bentuk &amp; Grafik</strong>: Gabung/pisah sel tabel, atur gaya tabel siap pakai, pangkas &amp; putar gambar, tambah bentuk/kotak teks, serta buat grafik Chart.js langsung dari data tabel.</li>
+              <li><strong>Mail Merge &amp; Perpustakaan Templat</strong>: Impor data CSV/Excel untuk menghasilkan dokumen massal (ZIP .docx atau cetak PDF gabungan), serta simpan dokumen Anda sebagai templat kustom.</li>
+              <li><strong>Palet Perintah (Ctrl+K) &amp; Koreksi Otomatis</strong>: Akses cepat seluruh perintah, ekspansi singkatan (mis. <code>tks</code> → Terima kasih), kutipan pintar, dan pelukis format (<em>Format Painter</em>).</li>
             </ul>
-            <blockquote>Tips: Klik ganda area atas atau bawah halaman untuk menyunting header &amp; footer, atau gunakan penggaris di atas kertas untuk menggeser margin dan indentasi paragraf secara langsung.</blockquote>
+            <blockquote>Tips: Tekan <strong>Ctrl+K</strong> untuk membuka Palet Perintah kapan saja, atau klik ganda area atas/bawah kertas untuk menyunting header &amp; footer secara langsung.</blockquote>
           `,
-          wordCount: 152,
-          charCount: 1096,
+          wordCount: 168,
+          charCount: 1210,
           pageSetup: { size: 'A4', orientation: 'portrait', margins: 'normal' },
           headerFooter: {
             enabled: true,
@@ -272,13 +439,35 @@ export const useDocStore = create<DocStoreState>((set, get) => ({
         restoredActive = restoredTabs[0];
       }
 
+      // Check crash recovery snapshot: only surface if snapshot differs from stored doc content
+      let pendingRecovery: RecoveryDraftSnapshot | null = null;
+      const snap = readRecoverySnapshot();
+      if (snap) {
+        const matchingDoc = docs.find((d) => d.id === snap.docId);
+        if (matchingDoc && matchingDoc.content !== snap.content) {
+          pendingRecovery = snap;
+        } else {
+          writeRecoverySnapshot(null);
+        }
+      }
+
       set({
         initialized: true,
         documents: docs,
+        customTemplates,
         openTabIds: restoredTabs,
         activeDocId: restoredActive,
         saveStatus: 'saved',
+        recoveryDraft: pendingRecovery,
+        storageQuota: quota,
       });
+
+      if (quota.nearLimit) {
+        get().showToast(
+          'error',
+          `Penyimpanan lokal terpakai ${quota.percentUsed}%. Ekspor cadangan ZIP atau hapus dokumen lama.`,
+        );
+      }
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Gagal memuat penyimpanan lokal.';
       const fallback: LokalDocument = {
@@ -312,8 +501,14 @@ export const useDocStore = create<DocStoreState>((set, get) => ({
     }
   },
 
-  createDocument: async (templateId: TemplateId = 'kosong', customTitle?: string, customContent?: string) => {
-    const template = getTemplateById(templateId);
+  refreshStorageQuota: async () => {
+    const quota = await getStorageQuotaStatus();
+    set({ storageQuota: quota });
+  },
+
+  createDocument: async (templateId = 'kosong', customTitle?: string, customContent?: string) => {
+    const customTpl = get().customTemplates.find((t) => t.id === templateId);
+    const template = customTpl ?? getTemplateById(templateId);
     const content = customContent ?? template.content;
     const stats = countWordsFromHtml(content);
     const now = Date.now();
@@ -351,6 +546,7 @@ export const useDocStore = create<DocStoreState>((set, get) => ({
     try {
       await saveDocument(doc);
       set({ saveStatus: 'saved', saveError: null });
+      void get().refreshStorageQuota();
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Gagal menyimpan dokumen baru.';
       set({ saveStatus: 'error', saveError: msg });
@@ -401,6 +597,16 @@ export const useDocStore = create<DocStoreState>((set, get) => ({
       wordCount !== undefined && charCount !== undefined
         ? { words: wordCount, chars: charCount }
         : countWordsFromHtml(content);
+
+    const existing = get().documents.find((d) => d.id === id);
+    if (existing) {
+      writeRecoverySnapshot({
+        docId: id,
+        title: existing.title,
+        content,
+        savedAt: Date.now(),
+      });
+    }
 
     set((state) => ({
       saveStatus: 'unsaved',
@@ -466,6 +672,7 @@ export const useDocStore = create<DocStoreState>((set, get) => ({
         activeDocId: nextActive,
       });
       persistTabs(finalTabs, nextActive);
+      void get().refreshStorageQuota();
       get().showToast('info', 'Dokumen berhasil dihapus dari penyimpanan lokal.');
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Gagal menghapus dokumen.';
@@ -499,6 +706,7 @@ export const useDocStore = create<DocStoreState>((set, get) => ({
     try {
       await saveDocument(copy);
       set({ saveStatus: 'saved', saveError: null });
+      void get().refreshStorageQuota();
       get().showToast('success', `Dokumen disimpan sebagai "${copy.title}".`);
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Gagal menyimpan salinan dokumen.';
@@ -582,7 +790,9 @@ export const useDocStore = create<DocStoreState>((set, get) => ({
     set({ saveStatus: 'saving', saveError: null });
     try {
       await saveDocument(doc);
+      writeRecoverySnapshot(null);
       set({ saveStatus: 'saved', saveError: null });
+      void get().refreshStorageQuota();
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Gagal menyimpan dokumen.';
       set({ saveStatus: 'error', saveError: msg });
@@ -591,6 +801,110 @@ export const useDocStore = create<DocStoreState>((set, get) => ({
   },
 
   setSaveStatus: (status, error = null) => set({ saveStatus: status, saveError: error }),
+
+  saveActiveDocAsTemplate: async (name, category, description) => {
+    const doc = get().documents.find((d) => d.id === get().activeDocId);
+    if (!doc) return null;
+    const tpl: DocumentTemplate = {
+      id: `tpl_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+      name: name.trim() || doc.title,
+      category,
+      description: description.trim() || `Templat kustom dari "${doc.title}"`,
+      defaultTitle: name.trim() || doc.title,
+      content: doc.content,
+      isCustom: true,
+      createdAt: Date.now(),
+    };
+    await saveCustomTemplate(tpl);
+    set((state) => ({
+      customTemplates: [tpl, ...state.customTemplates],
+    }));
+    get().showToast('success', `Templat "${tpl.name}" disimpan ke perpustakaan.`);
+    return tpl;
+  },
+
+  removeCustomTemplate: async (id) => {
+    await deleteCustomTemplate(id);
+    set((state) => ({
+      customTemplates: state.customTemplates.filter((t) => t.id !== id),
+    }));
+    get().showToast('info', 'Templat kustom dihapus.');
+  },
+
+  restoreFromBackupData: async (incomingDocs, incomingTemplates) => {
+    let importedDocs = 0;
+    let importedTemplates = 0;
+    const existingDocsMap = new Map(get().documents.map((d) => [d.id, d]));
+
+    for (const raw of incomingDocs) {
+      const normalized = normalizeDocument(raw);
+      await saveDocument(normalized);
+      existingDocsMap.set(normalized.id, normalized);
+      importedDocs++;
+    }
+
+    const existingTplMap = new Map(get().customTemplates.map((t) => [t.id, t]));
+    for (const tpl of incomingTemplates) {
+      await saveCustomTemplate({ ...tpl, isCustom: true });
+      existingTplMap.set(tpl.id, { ...tpl, isCustom: true });
+      importedTemplates++;
+    }
+
+    const nextDocs = Array.from(existingDocsMap.values()).sort(
+      (a, b) => b.updatedAt - a.updatedAt,
+    );
+    const nextTemplates = Array.from(existingTplMap.values()).sort(
+      (a, b) => (b.createdAt || 0) - (a.createdAt || 0),
+    );
+
+    const activeId = get().activeDocId || nextDocs[0]?.id || null;
+    const nextTabs = get().openTabIds.length > 0 ? get().openTabIds : activeId ? [activeId] : [];
+    set({
+      documents: nextDocs,
+      customTemplates: nextTemplates,
+      openTabIds: nextTabs,
+      activeDocId: activeId,
+    });
+    void get().refreshStorageQuota();
+    return { importedDocs, importedTemplates };
+  },
+
+  applyRecoveryDraft: async () => {
+    const snap = get().recoveryDraft;
+    if (!snap) return;
+    const stats = countWordsFromHtml(snap.content);
+    let updated: LokalDocument | undefined;
+    set((state) => ({
+      recoveryDraft: null,
+      activeDocId: snap.docId,
+      openTabIds: state.openTabIds.includes(snap.docId)
+        ? state.openTabIds
+        : [...state.openTabIds, snap.docId],
+      documents: state.documents.map((d) => {
+        if (d.id === snap.docId) {
+          updated = {
+            ...d,
+            content: snap.content,
+            wordCount: stats.words,
+            charCount: stats.chars,
+            updatedAt: Date.now(),
+          };
+          return updated;
+        }
+        return d;
+      }),
+    }));
+    writeRecoverySnapshot(null);
+    if (updated) {
+      await saveDocument(updated);
+      get().showToast('success', 'Draf pemulihan otomatis berhasil diterapkan.');
+    }
+  },
+
+  dismissRecoveryDraft: () => {
+    writeRecoverySnapshot(null);
+    set({ recoveryDraft: null });
+  },
 
   updateSettings: (partial) => {
     const next = { ...get().settings, ...partial };
@@ -614,6 +928,18 @@ export const useDocStore = create<DocStoreState>((set, get) => ({
     persistCustomStyles(DEFAULT_STYLES);
   },
 
+  setAutocorrectEntries: (entries) => {
+    set({ autocorrectEntries: entries });
+    persistAutocorrect(entries);
+  },
+
+  resetAutocorrectEntries: () => {
+    set({ autocorrectEntries: DEFAULT_AUTOCORRECT_ENTRIES });
+    persistAutocorrect(DEFAULT_AUTOCORRECT_ENTRIES);
+  },
+
+  setFormatPainterStyle: (style) => set({ formatPainterStyle: style }),
+
   setActiveRibbonTab: (tab) => set({ activeRibbonTab: tab, isFileMenuOpen: false }),
   setFileMenuOpen: (open) => set({ isFileMenuOpen: open }),
   setFindReplaceOpen: (open) => set({ isFindReplaceOpen: open }),
@@ -623,6 +949,10 @@ export const useDocStore = create<DocStoreState>((set, get) => ({
   setChartModalOpen: (open, editingPos = null) =>
     set({ isChartModalOpen: open, editingChartPos: editingPos }),
   setStyleModalOpen: (open) => set({ isStyleModalOpen: open }),
+  setCommandPaletteOpen: (open) => set({ isCommandPaletteOpen: open }),
+  setMailMergeOpen: (open) => set({ isMailMergeOpen: open }),
+  setSettingsOpen: (open) => set({ isSettingsOpen: open }),
+  setStatsModalOpen: (open) => set({ isStatsModalOpen: open }),
 
   showToast: (type, text) => {
     const id = Date.now();

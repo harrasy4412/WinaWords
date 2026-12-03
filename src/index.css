@@ -4,28 +4,28 @@
 
 @layer base {
   :root {
-    --font-ui: "Segoe UI", -apple-system, BlinkMacSystemFont, "Helvetica Neue", Arial, sans-serif;
-    --font-doc: Calibri, "Segoe UI", Arial, sans-serif;
-    --style-normal-font: Calibri, "Segoe UI", system-ui, sans-serif;
+    --font-ui: "Inter", "Segoe UI", -apple-system, BlinkMacSystemFont, sans-serif;
+    --font-doc: "Inter", Calibri, system-ui, sans-serif;
+    --style-normal-font: "Inter", Calibri, system-ui, sans-serif;
     --style-normal-size: 11pt;
     --style-normal-color: #111827;
     --style-normal-lh: 1.5;
-    --style-h1-font: Calibri, "Segoe UI", system-ui, sans-serif;
+    --style-h1-font: "Inter", Calibri, system-ui, sans-serif;
     --style-h1-size: 20pt;
     --style-h1-color: #1e3a8a;
     --style-h1-lh: 1.25;
-    --style-h2-font: Calibri, "Segoe UI", system-ui, sans-serif;
+    --style-h2-font: "Inter", Calibri, system-ui, sans-serif;
     --style-h2-size: 15pt;
     --style-h2-color: #1d4ed8;
     --style-h2-lh: 1.3;
-    --style-h3-font: Calibri, "Segoe UI", system-ui, sans-serif;
+    --style-h3-font: "Inter", Calibri, system-ui, sans-serif;
     --style-h3-size: 12.5pt;
     --style-h3-color: #334155;
     --style-h3-lh: 1.35;
-    --style-quote-font: Georgia, serif;
+    --style-quote-font: "Source Serif 4", Georgia, serif;
     --style-quote-size: 11pt;
     --style-quote-color: #475569;
-    --style-code-font: "Courier New", Courier, monospace;
+    --style-code-font: "JetBrains Mono", "Courier New", monospace;
     --style-code-size: 10pt;
     --style-code-color: #0f172a;
   }
@@ -35,6 +35,14 @@
   #root {
     height: 100%;
     font-family: var(--font-ui);
+  }
+
+  button:focus-visible,
+  input:focus-visible,
+  select:focus-visible,
+  textarea:focus-visible {
+    outline: 2px solid #2563eb;
+    outline-offset: 1px;
   }
 }
 
@@ -75,6 +83,21 @@
   min-height: 100%;
   word-wrap: break-word;
   overflow-wrap: break-word;
+}
+
+.lokaldoc-page-backdrop > div {
+  contain: layout style paint;
+}
+
+.lokaldoc-editor > p,
+.lokaldoc-editor > h1,
+.lokaldoc-editor > h2,
+.lokaldoc-editor > h3,
+.lokaldoc-editor > ul,
+.lokaldoc-editor > ol,
+.lokaldoc-editor > table,
+.lokaldoc-editor > blockquote {
+  contain: style;
 }
 
 .lokaldoc-editor p {

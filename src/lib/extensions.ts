@@ -934,6 +934,111 @@ export const SearchHighlight = Extension.create({
   },
 });
 
+export interface AutocorrectConfig {
+  autocorrectEnabled: boolean;
+  smartQuotesEnabled: boolean;
+  entries: { shortcut: string; expansion: string }[];
+}
+
+export function createAutocorrectExtension(getConfig: () => AutocorrectConfig) {
+  return Extension.create({
+    name: 'autocorrectAndSmartQuotes',
+    addProseMirrorPlugins() {
+      return [
+        new Plugin({
+          props: {
+            handleTextInput(view, from, to, text) {
+              const cfg = getConfig();
+
+              // Smart quotes on " or '
+              if (cfg.smartQuotesEnabled && (text === '"' || text === "'")) {
+                const prevChar =
+                  from > 1 ? view.state.doc.textBetween(from - 1, from, '\n', '\n') : '';
+                const isOpening = !prevChar || /[\s(\[{«“‘\n]/.test(prevChar);
+                const replacement =
+                  text === '"' ? (isOpening ? '“' : '”') : isOpening ? '‘' : '’';
+                view.dispatch(view.state.tr.insertText(replacement, from, to));
+                return true;
+              }
+
+              // Autocorrect / Autotext expansion on space
+              if (cfg.autocorrectEnabled && text === ' ' && from === to && cfg.entries.length > 0) {
+                const $from = view.state.doc.resolve(from);
+                const textBefore = $from.parent.textBetween(
+                  0,
+                  $from.parentOffset,
+                  undefined,
+                  '\ufffc',
+                );
+                const match = textBefore.match(/(?:^|\s)([^\s]+)$/);
+                if (match && match[1]) {
+                  const token = match[1];
+                  const found = cfg.entries.find((e) =>
+                    /^[a-zA-Z0-9]+$/.test(e.shortcut)
+                      ? e.shortcut.toLowerCase() === token.toLowerCase()
+                      : e.shortcut === token,
+                  );
+                  if (found) {
+                    const startPos = from - token.length;
+                    const tr = view.state.tr.insertText(`${found.expansion} `, startPos, to);
+                    view.dispatch(tr);
+                    return true;
+                  }
+                }
+              }
+
+              return false;
+            },
+          },
+        }),
+      ];
+    },
+  });
+}
+
+export function captureFormatFromEditor(editor: {
+  getAttributes: (name: string) => Record<string, unknown>;
+  isActive: (name: string) => boolean;
+}) {
+  const ts = editor.getAttributes('textStyle') || {};
+  const hl = editor.getAttributes('highlight') || {};
+  return {
+    fontFamily: (ts.fontFamily as string | undefined) || null,
+    fontSize: (ts.fontSize as string | undefined) || null,
+    color: (ts.color as string | undefined) || null,
+    highlight: (hl.color as string | undefined) || null,
+    bold: editor.isActive('bold'),
+    italic: editor.isActive('italic'),
+    underline: editor.isActive('underline'),
+    strike: editor.isActive('strike'),
+  };
+}
+
+export function applyFormatToEditor(
+  editor: import('@tiptap/react').Editor,
+  style: ReturnType<typeof captureFormatFromEditor>,
+) {
+  const chain = editor.chain().focus();
+  if (style.fontFamily) chain.setFontFamily(style.fontFamily);
+  else chain.unsetFontFamily();
+  if (style.fontSize) chain.setFontSize(style.fontSize);
+  else chain.unsetFontSize();
+  if (style.color) chain.setColor(style.color);
+  else chain.unsetColor();
+  if (style.highlight) chain.setHighlight({ color: style.highlight });
+  else chain.unsetHighlight();
+
+  if (style.bold) chain.setBold();
+  else chain.unsetBold();
+  if (style.italic) chain.setItalic();
+  else chain.unsetItalic();
+  if (style.underline) chain.setUnderline();
+  else chain.unsetUnderline();
+  if (style.strike) chain.setStrike();
+  else chain.unsetStrike();
+  chain.run();
+}
+
 export function createPaginationExtension(getMetrics: () => PaginationMetrics) {
   return Extension.create({
     name: 'lokaldocPagination',
@@ -943,7 +1048,10 @@ export function createPaginationExtension(getMetrics: () => PaginationMetrics) {
   });
 }
 
-export function createEditorExtensions(getMetrics: () => PaginationMetrics) {
+export function createEditorExtensions(
+  getMetrics: () => PaginationMetrics,
+  getAutocorrect?: () => AutocorrectConfig,
+) {
   return [
     StarterKit.configure({
       heading: { levels: [1, 2, 3] },
@@ -996,6 +1104,10 @@ export function createEditorExtensions(getMetrics: () => PaginationMetrics) {
     MathBlock,
     ChartBlock,
     SearchHighlight,
+    createAutocorrectExtension(
+      getAutocorrect ||
+        (() => ({ autocorrectEnabled: false, smartQuotesEnabled: false, entries: [] })),
+    ),
     createPaginationExtension(getMetrics),
   ];
 }
