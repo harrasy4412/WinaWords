@@ -1,0 +1,6 @@
+{
+  "name": "LokalDoc",
+  "description": "Aplikasi pengolah kata offline modern yang berjalan 100% di browser tanpa backend dan tanpa layanan cloud.",
+  "requestFramePermissions": [],
+  "majorCapabilities": []
+}
